@@ -159,6 +159,12 @@ object ReportText {
             } else {
                 appendLine(TextFormat.hopHeader())
                 result.hops.forEach { appendLine(TextFormat.hopLine(it)) }
+                val owners = result.hops.filter { it.asn != null }
+                if (owners.isNotEmpty()) {
+                    appendLine()
+                    appendLine("Сети по прыжкам:")
+                    owners.forEach { hop -> appendLine("  ${hop.hop.toString().padStart(2)}  ${hop.address} — ${hop.asn}") }
+                }
                 val mixed = result.hops.filter { it.addresses.size > 1 }
                 if (mixed.isNotEmpty()) {
                     appendLine()

@@ -182,7 +182,8 @@ object PdfReport {
                     widths,
                     listOf("#", "Узел", "Потери", "Отпр", "Прин", "Лучш", "Сред", "Худш", "Посл", "StDev", "Джит"),
                     result.hops.map { hop ->
-                        val address = if (hop.addresses.size > 1) "${hop.address} +${hop.addresses.size - 1}" else hop.address
+                        val base = if (hop.addresses.size > 1) "${hop.address} +${hop.addresses.size - 1}" else hop.address
+                        val address = hop.asn?.let { "$base · ${it.substringBefore(' ')}" } ?: base
                         listOf(
                             hop.hop.toString(),
                             address,

@@ -1232,6 +1232,15 @@ private fun HopTable(hops: List<HopRow>) {
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    row.asn?.let { owner ->
+                        Text(
+                            owner,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                     Text(
                         "потери ${TextFormat.pct(row.lossPercent)} · ${row.received}/${row.sent} · джит ${TextFormat.ms(row.jitterMs)}",
                         style = MaterialTheme.typography.labelSmall,

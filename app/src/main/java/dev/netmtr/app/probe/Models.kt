@@ -28,6 +28,8 @@ data class HopRow(
     val jitterMs: Double?,
     val reachedTarget: Boolean,
     val stdevMs: Double? = null,
+    /** Сеть, которой принадлежит адрес прыжка, например «AS8193 Uzbektelekom». */
+    val asn: String? = null,
 )
 
 data class PingSummary(

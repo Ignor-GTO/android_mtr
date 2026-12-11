@@ -528,10 +528,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         }
-        draft.hops = hops
+        _state.update { it.copy(status = "Определяю сети по прыжкам…") }
+        val named = runCatching { NetChecks.withAsn(hops, directNetwork()) }.getOrDefault(hops)
+        draft.hops = named
         draft.overheadMs = ping.overheadMs
         draft.overheadApplied = ping.overheadApplied
-        _state.update { it.copy(hops = hops) }
+        _state.update { it.copy(hops = named) }
         noteLocalEcho(draft)
     }
 

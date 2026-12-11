@@ -2,6 +2,9 @@ package dev.netmtr.app.probe
 
 import android.net.Network
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.InetAddress
@@ -57,6 +60,33 @@ object NetChecks {
             val text = getText("https://ipinfo.io/json", network)
             Regex("""\"org\"\s*:\s*\"([^\"]{1,120})\"""").find(text)?.groupValues?.get(1)
         }.getOrNull()
+    }
+
+    /**
+     * Подписывает прыжки MTR именем сети (AS). По нему видно, на чьём участке
+     * начались потери: у вашего провайдера, у магистрали или у сайта.
+     */
+    suspend fun withAsn(hops: List<HopRow>, network: Network? = null): List<HopRow> = withContext(Dispatchers.IO) {
+        val addresses = hops.map { it.address }
+            .filter { it != "*" && Hosts.isIp(it) && !Hosts.isPrivate(it) }
+            .distinct()
+            .take(MAX_ASN_LOOKUPS)
+        if (addresses.isEmpty()) return@withContext hops
+        val gate = Semaphore(6)
+        val names = coroutineScope {
+            addresses.map { ip ->
+                async {
+                    gate.acquire()
+                    try {
+                        ip to runCatching { getText("https://ipinfo.io/$ip/org", network).trim() }.getOrNull()
+                            ?.takeIf { it.startsWith("AS") && it.length <= 120 }
+                    } finally {
+                        gate.release()
+                    }
+                }
+            }.map { it.await() }.toMap()
+        }
+        hops.map { hop -> names[hop.address]?.let { hop.copy(asn = it) } ?: hop }
     }
 
     suspend fun httpGenerate204(network: Network? = null): HttpResult = withContext(Dispatchers.IO) {
@@ -136,5 +166,6 @@ object NetChecks {
     }
 
     private const val GENERATE_204 = "https://www.google.com/generate_204"
+    private const val MAX_ASN_LOOKUPS = 30
     const val UNCACHED_LABEL = "случайное имя (без кэша)"
 }
