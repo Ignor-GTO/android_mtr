@@ -16,6 +16,7 @@ sealed interface Probe {
 class PingClient(
     private val runner: ProcessRunner = ProcessRunner(),
     private val pingBinary: String = defaultBinary(),
+    private val ping6Binary: String? = defaultV6Binary(),
 ) {
     var overheadMs: Double = 0.0
         private set
@@ -133,15 +134,16 @@ class PingClient(
         timeoutSec: Int,
         payloadBytes: Int = 64,
         bind: String? = null,
+        intervalSec: Double = 1.0,
         onUpdate: (PingSummary) -> Unit,
     ): PingSummary {
         return try {
-            pingManyBound(host, count, timeoutSec, payloadBytes, bind, onUpdate)
+            pingManyBound(host, count, timeoutSec, payloadBytes, bind, intervalSec, onUpdate)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
             if (bind.isNullOrBlank()) throw error
-            pingManyBound(host, count, timeoutSec, payloadBytes, null, onUpdate)
+            pingManyBound(host, count, timeoutSec, payloadBytes, null, intervalSec, onUpdate)
         }
     }
 
@@ -151,13 +153,23 @@ class PingClient(
         timeoutSec: Int,
         payloadBytes: Int,
         bind: String?,
+        intervalSec: Double,
         onUpdate: (PingSummary) -> Unit,
     ): PingSummary {
         var lastError = "ping не выполнился"
-        val attempts = commands(host, count = count, timeoutSec = timeoutSec, ttl = null, payloadBytes = payloadBytes, numeric = true, source = bind)
+        val attempts = commands(
+            host,
+            count = count,
+            timeoutSec = timeoutSec,
+            ttl = null,
+            payloadBytes = payloadBytes,
+            numeric = true,
+            source = bind,
+            intervalSec = intervalSec,
+        )
         for ((index, command) in attempts.withIndex()) {
             coroutineContext.ensureActive()
-            val outcome = collect(host, command, count, timeoutSec, onUpdate)
+            val outcome = collect(host, command, count, timeoutSec, onUpdate, intervalSec)
             if (outcome.usage && outcome.samples.isEmpty() && index < attempts.lastIndex) {
                 lastError = outcome.fatal ?: lastError
                 continue
@@ -206,6 +218,7 @@ class PingClient(
         count: Int,
         timeoutSec: Int,
         onUpdate: (PingSummary) -> Unit,
+        intervalSec: Double = 1.0,
     ): CollectOutcome {
         val samples = mutableListOf<Double>()
         val echoes = mutableListOf<LineEvent.Echo>()
@@ -213,7 +226,8 @@ class PingClient(
         var usage = false
         var sent = 0
         var zeroBased = false
-        val timeoutMs = count * 1_500L + timeoutSec * 1_000L + 5_000L
+        val perPacketMs = (intervalSec * 1000).toLong().coerceAtLeast(200L) + 500L
+        val timeoutMs = count * perPacketMs + timeoutSec * 1_000L + 5_000L
         val output = runner.run(command, timeoutMs) { line, _ ->
             fun noteSent() {
                 val seq = PingParser.sequence(line) ?: return
@@ -268,23 +282,27 @@ class PingClient(
         payloadBytes: Int,
         numeric: Boolean,
         source: String? = null,
+        intervalSec: Double = 1.0,
     ): List<List<String>> {
-        val family = if (host.contains(':')) "-6" else "-4"
-        val full = mutableListOf(pingBinary, family)
+        val v6 = host.contains(':')
+        // На Android IPv6 обычно обслуживает отдельный ping6, а ping понимает только IPv4.
+        val binary = if (v6 && ping6Binary != null) ping6Binary else pingBinary
+        val full = mutableListOf(binary)
+        if (binary == pingBinary) full += if (v6) "-6" else "-4"
         if (numeric) full += "-n"
-        if (!source.isNullOrBlank()) full += listOf("-I", source)
+        if (!source.isNullOrBlank() && !v6) full += listOf("-I", source)
         full += listOf("-c", count.toString(), "-W", timeoutSec.toString())
-        if (count > 1) full += listOf("-i", "1")
+        if (count > 1) full += listOf("-i", String.format(java.util.Locale.US, "%.1f", intervalSec.coerceAtLeast(0.2)))
         if (count == 1) full += listOf("-w", (timeoutSec + 1).toString())
         if (payloadBytes > 0) full += listOf("-s", payloadBytes.toString())
         if (ttl != null) full += listOf("-t", ttl.toString())
         full += host
 
-        val simple = mutableListOf(pingBinary, "-c", count.toString(), "-W", timeoutSec.toString())
+        val simple = mutableListOf(binary, "-c", count.toString(), "-W", timeoutSec.toString())
         if (ttl != null) simple += listOf("-t", ttl.toString())
         simple += host
 
-        val minimal = mutableListOf(pingBinary, "-c", count.toString())
+        val minimal = mutableListOf(binary, "-c", count.toString())
         if (ttl != null) minimal += listOf("-t", ttl.toString())
         minimal += host
 
@@ -310,6 +328,11 @@ class PingClient(
         fun defaultBinary(): String {
             val system = File("/system/bin/ping")
             return if (system.canExecute()) system.absolutePath else "ping"
+        }
+
+        fun defaultV6Binary(): String? {
+            val system = File("/system/bin/ping6")
+            return if (system.canExecute()) system.absolutePath else null
         }
     }
 }

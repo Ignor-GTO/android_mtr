@@ -8,6 +8,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.net.InetAddress
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.coroutineContext
@@ -51,6 +52,11 @@ class MtrEngine(private val ping: PingClient) {
                 if (wait > 0) delay(wait)
             } else {
                 val probes = probeCycle(host, limit, timeoutSec, intervalMs, payloadBytes, resolveNames, bind)
+                val failures = probes.map { it.second }.filterIsInstance<Probe.Failure>()
+                if (failures.size == probes.size && failures.isNotEmpty()) {
+                    // Ни один прыжок не удалось опросить: ping сломан, дальше копить нечего.
+                    throw ProbeException(failures.first().message)
+                }
                 for ((ttl, probe) in probes) {
                     hear(slots, names, ttl, probe, resolveNames)
                 }
@@ -71,6 +77,7 @@ class MtrEngine(private val ping: PingClient) {
     ): List<Pair<Int, Probe>> = supervisorScope {
         val parent = coroutineContext.job
         val open = AtomicBoolean(true)
+        val started = System.nanoTime()
         val jobs = (1..limit).map { ttl ->
             ttl to async {
                 try {
@@ -80,7 +87,14 @@ class MtrEngine(private val ping: PingClient) {
                 }
             }
         }
-        delay(intervalMs.coerceAtLeast(1))
+        // Ждём ответы до таймаута, а не только до конца интервала: иначе медленный,
+        // но живой прыжок записывался бы в потери. Цикл при этом не короче интервала.
+        val window = maxOf(intervalMs, timeoutSec * 1_000L + ping.overheadMs.toLong() + RESPONSE_GRACE_MS)
+        withTimeoutOrNull(window) {
+            jobs.forEach { (_, deferred) -> deferred.join() }
+        }
+        val spent = (System.nanoTime() - started) / 1_000_000
+        if (spent < intervalMs) delay(intervalMs - spent)
         open.set(false)
         jobs.map { (ttl, deferred) ->
             if (!deferred.isCompleted) deferred.cancel()
@@ -110,6 +124,10 @@ class MtrEngine(private val ping: PingClient) {
             lastTtl = ttl
             onHop(ttl)
             val probe = ping.probe(host, ttl, timeoutSec, payloadBytes = payloadBytes, numeric = !resolveNames, bind = bind)
+            if (probe is Probe.Failure && ttl == 1) {
+                // Сбой на первом же прыжке: имя не разрешилось или ping запрещён.
+                throw ProbeException(probe.message)
+            }
             when (hear(slots, names, ttl, probe, resolveNames)) {
                 Heard.Destination, Heard.Unreachable -> return ttl
                 Heard.Timeout -> {
@@ -130,7 +148,7 @@ class MtrEngine(private val ping: PingClient) {
         probe: Probe,
         resolveNames: Boolean,
     ): Heard {
-        if (probe is Probe.Failure) throw ProbeException(probe.message)
+        // Разовый сбой ping считаем потерей пакета, а не концом всего MTR.
         val slot = slots.getOrPut(ttl) { Slot(ttl) }
         slot.sent++
         return when (probe) {
@@ -225,5 +243,6 @@ class MtrEngine(private val ping: PingClient) {
 
     companion object {
         private const val STAR_LIMIT = 6
+        private const val RESPONSE_GRACE_MS = 500L
     }
 }

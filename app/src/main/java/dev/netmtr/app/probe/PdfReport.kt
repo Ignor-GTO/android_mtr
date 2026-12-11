@@ -17,6 +17,8 @@ object PdfReport {
         }
     }
 
+    private const val ROW_HEIGHT = 16f
+
     private class PdfPainter(private val document: PdfDocument) {
         private val margin = 36f
         private val pageWidth = 595
@@ -37,12 +39,18 @@ object PdfReport {
             strokeWidth = 0.8f
         }
         private val headerFill = Paint().apply { color = 0xFFE5F3EE.toInt() }
+        private val footer = paint(7.5f, bold = false, color = 0xFF6B7C76.toInt())
 
         fun render(result: TestResult) {
             text("Spectr IT NetMTR-2 — ${result.mode.title}", title, 22f)
             text(result.host, section, 18f)
             text("Начало: ${ReportText.timeFormat.format(result.startedAt)}", body, 14f)
             text("Конец: ${ReportText.timeFormat.format(result.finishedAt)}", body, 14f)
+            text("Приложение: ${result.appVersion}", body, 14f)
+            if (result.stopped) paragraph("Проверка остановлена вручную, отчёт частичный.")
+            result.error?.let { paragraph("Ошибка: $it") }
+            heading("Выводы")
+            Conclusions.build(result).forEach { note -> paragraph("• $note") }
             gap(8f)
             result.speed?.let { speed ->
                 heading("Скорость")
@@ -50,11 +58,11 @@ object PdfReport {
                     listOf(180f, 120f),
                     listOf("Показатель", "Значение"),
                     listOf(
-                        listOf("DOWNLOAD Mbps", TextFormat.mbpsNumber(speed.downloadMbps)),
-                        listOf("UPLOAD Mbps", TextFormat.mbpsNumber(speed.uploadMbps)),
-                        listOf("Ping ms", TextFormat.latencyMs(speed.pingMs)),
-                        listOf("↓ загрузка, мс", TextFormat.latencyMs(speed.downloadLatencyMs)),
-                        listOf("↑ отдача, мс", TextFormat.latencyMs(speed.uploadLatencyMs)),
+                        listOf("Загрузка, Мбит/с", TextFormat.mbpsNumber(speed.downloadMbps)),
+                        listOf("Отдача, Мбит/с", TextFormat.mbpsNumber(speed.uploadMbps)),
+                        listOf("Пинг без нагрузки, мс", TextFormat.latencyMs(speed.pingMs)),
+                        listOf("Пинг при загрузке, мс", TextFormat.latencyMs(speed.downloadLatencyMs)),
+                        listOf("Пинг при отдаче, мс", TextFormat.latencyMs(speed.uploadLatencyMs)),
                     ),
                 )
                 val errors = listOfNotNull(speed.downloadError, speed.uploadError)
@@ -153,10 +161,10 @@ object PdfReport {
                         "Интервал: ${String.format(java.util.Locale.US, "%.1f", result.intervalSec)} с, размер пинга: ${result.pingBytes ?: "—"} байт, кэш хостов: ${result.hostCache ?: "—"}, имена: ${if (result.resolveNames == true) "да" else "нет"}.",
                     )
                 }
-                val widths = listOf(28f, 150f, 52f, 40f, 40f, 52f, 52f)
+                val widths = listOf(24f, 150f, 50f, 34f, 34f, 44f, 44f, 44f, 44f, 44f)
                 table(
                     widths,
-                    listOf("#", "Узел", "Потери", "Отпр", "Прин", "Сред", "Джит"),
+                    listOf("#", "Узел", "Потери", "Отпр", "Прин", "Лучш", "Сред", "Худш", "Посл", "Джит"),
                     result.hops.map { hop ->
                         val address = if (hop.addresses.size > 1) "${hop.address} +${hop.addresses.size - 1}" else hop.address
                         listOf(
@@ -165,7 +173,10 @@ object PdfReport {
                             TextFormat.pct(hop.lossPercent),
                             hop.sent.toString(),
                             hop.received.toString(),
+                            TextFormat.ms(hop.bestMs),
                             TextFormat.ms(hop.avgMs),
+                            TextFormat.ms(hop.worstMs),
+                            TextFormat.ms(hop.lastMs),
                             TextFormat.ms(hop.jitterMs),
                         )
                     },
@@ -200,11 +211,18 @@ object PdfReport {
             val scale = contentWidth / widths.sum()
             val columns = widths.map { it * scale }
             drawRow(columns, headers, header, fill = true)
-            rows.forEach { drawRow(columns, it, small, fill = false) }
+            rows.forEach { cells ->
+                // Если строка не влезает, переносим её и повторяем шапку таблицы.
+                if (y + ROW_HEIGHT > pageHeight - margin) {
+                    ensure(pageHeight.toFloat())
+                    drawRow(columns, headers, header, fill = true)
+                }
+                drawRow(columns, cells, small, fill = false)
+            }
         }
 
         private fun drawRow(widths: List<Float>, cells: List<String>, paint: Paint, fill: Boolean) {
-            val rowHeight = 16f
+            val rowHeight = ROW_HEIGHT
             ensure(rowHeight)
             var x = margin
             if (fill) {
@@ -234,6 +252,7 @@ object PdfReport {
 
         private fun finishPage() {
             val current = page ?: return
+            canvas?.drawText("Spectr IT NetMTR-2 · стр. $pageNumber", margin, pageHeight - margin / 2, footer)
             document.finishPage(current)
             page = null
             canvas = null

@@ -28,7 +28,12 @@ object NetworkInfo {
         }
         val type = if (vpn && base != "VPN" && base != "Нет активной сети") "$base через VPN" else base
 
-        val gateways = link?.routes.orEmpty().mapNotNull { route ->
+        // При VPN активная сеть — это туннель, у которого обычно нет своего шлюза.
+        // Шлюз и DNS берём у физической сети: через неё идут пинг, MTR и проверки.
+        val direct = if (vpn) RouteBind.direct(connectivity) else null
+        val pathLink = direct?.let { connectivity?.getLinkProperties(it.network) } ?: link
+
+        val gateways = pathLink?.routes.orEmpty().mapNotNull { route ->
             val address = route.gateway?.hostAddress ?: return@mapNotNull null
             if (!route.isDefaultRoute || route.gateway?.isAnyLocalAddress == true) return@mapNotNull null
             address
@@ -58,7 +63,7 @@ object NetworkInfo {
             carrier = carrier,
             localAddresses = link?.linkAddresses?.map { it.toString() }.orEmpty(),
             gateway = gateway,
-            dnsServers = link?.dnsServers?.mapNotNull { it.hostAddress }.orEmpty(),
+            dnsServers = pathLink?.dnsServers?.mapNotNull { it.hostAddress }.orEmpty(),
             downKbps = caps?.linkDownstreamBandwidthKbps?.takeIf { it > 0 },
             upKbps = caps?.linkUpstreamBandwidthKbps?.takeIf { it > 0 },
         )

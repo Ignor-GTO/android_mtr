@@ -172,15 +172,45 @@ object Rtt {
 }
 
 object Hosts {
+    /**
+     * Приводит ввод к виду, который безопасно передать утилите ping одним аргументом.
+     * Адрес не может начинаться с «-», иначе ping принял бы его за опцию.
+     * Домены с кириллицей переводятся в punycode.
+     */
     fun normalize(raw: String): String? {
         var host = raw.trim()
         if (host.startsWith("[") && host.endsWith("]") && host.length > 2) {
             host = host.substring(1, host.length - 1)
         }
-        if (host.length !in 1..253) return null
-        if (!host.all { it.isLetterOrDigit() || it in ".-:%" }) return null
-        if (".." in host) return null
-        return host
+        host = host.trimEnd('.')
+        if (host.isEmpty() || host.startsWith("-")) return null
+        if (host.contains(':')) return host.takeIf { isIpv6Literal(it) }
+        val ascii = try {
+            java.net.IDN.toASCII(host, java.net.IDN.ALLOW_UNASSIGNED)
+        } catch (_: IllegalArgumentException) {
+            return null
+        }
+        if (ascii.length !in 1..253) return null
+        if (!ascii.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '.' || it == '-' }) return null
+        val labels = ascii.split('.')
+        if (labels.any { it.isEmpty() || it.length > 63 || it.startsWith("-") || it.endsWith("-") }) return null
+        return ascii.lowercase()
+    }
+
+    private fun isIpv6Literal(value: String): Boolean {
+        val address = value.substringBefore('%')
+        if (value.contains('%')) {
+            val zone = value.substringAfter('%')
+            if (zone.isEmpty() || !zone.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it in "._-" }) return false
+        }
+        if (address.count { it == ':' } < 2) return false
+        if (!address.all { it in '0'..'9' || it.lowercaseChar() in 'a'..'f' || it == ':' || it == '.' }) return false
+        if (address.split("::").size > 2) return false
+        val groups = address.split(':')
+        if (groups.size > 8) return false
+        return groups.withIndex().all { (index, group) ->
+            group.length <= 4 || (group.contains('.') && index == groups.lastIndex)
+        }
     }
 
     fun isPrivate(host: String): Boolean {
@@ -189,7 +219,8 @@ object Hosts {
         if (parts.size != 4) return false
         val a = parts[0]
         val b = parts[1]
-        return a == 10 || a == 127 || (a == 192 && b == 168) || (a == 172 && b in 16..31) || (a == 100 && b in 64..127)
+        return a == 10 || a == 127 || (a == 192 && b == 168) || (a == 172 && b in 16..31) ||
+            (a == 100 && b in 64..127) || (a == 169 && b == 254)
     }
 
     fun isIp(host: String): Boolean {

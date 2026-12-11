@@ -1,5 +1,6 @@
 package dev.netmtr.app.probe
 
+import android.net.Network
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
@@ -8,11 +9,15 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URL
 
+/**
+ * Проверки DNS, веба и TCP. [Network] задаёт физическую сеть в обход VPN,
+ * чтобы эти цифры снимались тем же путём, что пинг и MTR.
+ */
 object NetChecks {
-    suspend fun dns(name: String): DnsResult = withContext(Dispatchers.IO) {
+    suspend fun dns(name: String, network: Network? = null): DnsResult = withContext(Dispatchers.IO) {
         val started = System.nanoTime()
         try {
-            val addresses = InetAddress.getAllByName(name)
+            val addresses = (network?.getAllByName(name) ?: InetAddress.getAllByName(name))
                 .mapNotNull { it.hostAddress }
                 .distinct()
             val elapsed = (System.nanoTime() - started) / 1_000_000
@@ -22,9 +27,8 @@ object NetChecks {
         }
     }
 
-    suspend fun httpGenerate204(): HttpResult = withContext(Dispatchers.IO) {
-        val url = URL(GENERATE_204)
-        val connection = (url.openConnection() as HttpURLConnection).apply {
+    suspend fun httpGenerate204(network: Network? = null): HttpResult = withContext(Dispatchers.IO) {
+        val connection = (openUrl(GENERATE_204, network) as HttpURLConnection).apply {
             instanceFollowRedirects = false
             connectTimeout = 8_000
             readTimeout = 8_000
@@ -44,10 +48,10 @@ object NetChecks {
         }
     }
 
-    suspend fun tcp(host: String, port: Int = 443, timeoutMs: Int = 8_000): TcpResult = withContext(Dispatchers.IO) {
+    suspend fun tcp(host: String, port: Int = 443, timeoutMs: Int = 8_000, network: Network? = null): TcpResult = withContext(Dispatchers.IO) {
         val started = System.nanoTime()
         try {
-            Socket().use { socket ->
+            (network?.socketFactory?.createSocket() ?: Socket()).use { socket ->
                 socket.connect(InetSocketAddress(host, port), timeoutMs)
             }
             val elapsed = (System.nanoTime() - started) / 1_000_000
@@ -57,15 +61,15 @@ object NetChecks {
         }
     }
 
-    suspend fun edge(): EdgeInfo = withContext(Dispatchers.IO) {
-        val trace = runCatching { cloudflareTrace() }.getOrNull()
+    suspend fun edge(network: Network? = null): EdgeInfo = withContext(Dispatchers.IO) {
+        val trace = runCatching { cloudflareTrace(network) }.getOrNull()
         if (trace?.ip != null) return@withContext trace
-        val ip = runCatching { publicIpFrom("https://api.ipify.org") }.getOrNull()
+        val ip = runCatching { publicIpFrom("https://api.ipify.org", network) }.getOrNull()
         EdgeInfo(ip, trace?.colo, trace?.location)
     }
 
-    private fun cloudflareTrace(): EdgeInfo {
-        val text = getText("https://1.1.1.1/cdn-cgi/trace")
+    private fun cloudflareTrace(network: Network?): EdgeInfo {
+        val text = getText("https://1.1.1.1/cdn-cgi/trace", network)
         val map = text.lineSequence().mapNotNull { line ->
             val index = line.indexOf('=')
             if (index <= 0) null else line.substring(0, index) to line.substring(index + 1).trim()
@@ -73,14 +77,19 @@ object NetChecks {
         return EdgeInfo(map["ip"], map["colo"], map["loc"])
     }
 
-    private fun publicIpFrom(url: String): String? {
-        val text = getText(url).trim()
+    private fun publicIpFrom(url: String, network: Network?): String? {
+        val text = getText(url, network).trim()
         if (text.isEmpty() || text.length > 80 || text.any { it.isWhitespace() }) return null
         return text
     }
 
-    private fun getText(url: String): String {
-        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+    fun openUrl(url: String, network: Network?): java.net.URLConnection {
+        val target = URL(url)
+        return network?.openConnection(target) ?: target.openConnection()
+    }
+
+    private fun getText(url: String, network: Network?): String {
+        val connection = (openUrl(url, network) as HttpURLConnection).apply {
             instanceFollowRedirects = false
             connectTimeout = 6_000
             readTimeout = 6_000

@@ -102,3 +102,24 @@ class ConclusionsTest {
         )
     }
 }
+
+class ConclusionsVerdictTest {
+    @Test
+    fun healthyRunGetsPositiveVerdict() {
+        val notes = Conclusions.build(
+            Samples.result(
+                targetPing = PingSummary.from("8.8.8.8", 10, 10, List(10) { 20.0 }),
+                hops = listOf(Samples.hop(1, "8.8.8.8", sent = 10, received = 10, avg = 20.0, target = true)),
+            ),
+        )
+        assertTrue(notes.any { it.contains("явных потерь") })
+    }
+
+    @Test
+    fun lossyRunHasNoPositiveVerdict() {
+        val notes = Conclusions.build(
+            Samples.result(targetPing = PingSummary.from("8.8.8.8", 10, 5, List(5) { 20.0 })),
+        )
+        assertTrue(notes.none { it.contains("явных потерь") })
+    }
+}

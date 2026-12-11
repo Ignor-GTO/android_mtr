@@ -1,8 +1,10 @@
 package dev.netmtr.app.probe
 
+import android.net.Network
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -13,7 +15,7 @@ import java.util.concurrent.ThreadLocalRandom
 import kotlin.coroutines.coroutineContext
 
 object SpeedTest {
-    suspend fun measure(onStatus: (String) -> Unit): SpeedResult = withContext(Dispatchers.IO) {
+    suspend fun measure(network: Network? = null, onStatus: (String) -> Unit): SpeedResult = withContext(Dispatchers.IO) {
         val ping = PingClient()
         onStatus("Пинг…")
         val idle = mutableListOf<Double>()
@@ -26,7 +28,7 @@ object SpeedTest {
         val download = coroutineScope {
             val samples = launch { collectLatency(ping, downloadLatency) }
             try {
-                capture { transferDownload(onStatus) }
+                capture { transferDownload(network, onStatus) }
             } finally {
                 samples.cancel()
                 samples.join()
@@ -37,7 +39,7 @@ object SpeedTest {
         val upload = coroutineScope {
             val samples = launch { collectLatency(ping, uploadLatency) }
             try {
-                capture { transferUpload(onStatus) }
+                capture { transferUpload(network, onStatus) }
             } finally {
                 samples.cancel()
                 samples.join()
@@ -61,23 +63,32 @@ object SpeedTest {
     }
 
     private suspend fun collectLatency(ping: PingClient, into: MutableList<Double>) {
+        var failures = 0
         try {
             while (true) {
                 coroutineContext.ensureActive()
-                ping.oneRtt(LATENCY_HOST)?.let { sample ->
+                val sample = ping.oneRtt(LATENCY_HOST)
+                if (sample != null) {
+                    failures = 0
                     synchronized(into) { into += sample }
+                } else {
+                    // Если ICMP запрещён, ping падает сразу. Без паузы и предела
+                    // цикл запускал бы сотни процессов и сам грузил бы канал.
+                    failures++
+                    if (failures >= MAX_LATENCY_FAILURES) return
                 }
+                delay(LATENCY_PAUSE_MS)
             }
         } catch (_: CancellationException) {
         }
     }
 
-    private suspend fun transferDownload(onStatus: (String) -> Unit): Sample {
+    private suspend fun transferDownload(network: Network?, onStatus: (String) -> Unit): Sample {
         var lastError: String? = null
         for (url in downloadUrls()) {
             coroutineContext.ensureActive()
             try {
-                return readFor(url, DOWNLOAD_LIMIT_MS, onStatus, "Загрузка")
+                return readFor(url, network, DOWNLOAD_LIMIT_MS, onStatus, "Загрузка")
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -87,9 +98,9 @@ object SpeedTest {
         return Sample(null, 0L, 0L, lastError ?: "не удалось скачать проверочный файл")
     }
 
-    private suspend fun transferUpload(onStatus: (String) -> Unit): Sample {
+    private suspend fun transferUpload(network: Network?, onStatus: (String) -> Unit): Sample {
         return try {
-            writeFor(UPLOAD_URL, UPLOAD_LIMIT_MS, onStatus)
+            writeFor(UPLOAD_URL, network, UPLOAD_LIMIT_MS, onStatus)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -99,11 +110,12 @@ object SpeedTest {
 
     private suspend fun readFor(
         url: String,
+        network: Network?,
         limitMs: Long,
         onStatus: (String) -> Unit,
         label: String,
     ): Sample {
-        val connection = open(url, "GET")
+        val connection = open(url, network, "GET")
         try {
             val code = connection.responseCode
             if (code !in 200..299) {
@@ -133,8 +145,8 @@ object SpeedTest {
         }
     }
 
-    private suspend fun writeFor(url: String, limitMs: Long, onStatus: (String) -> Unit): Sample {
-        val connection = open(url, "POST")
+    private suspend fun writeFor(url: String, network: Network?, limitMs: Long, onStatus: (String) -> Unit): Sample {
+        val connection = open(url, network, "POST")
         connection.doOutput = true
         connection.setChunkedStreamingMode(0)
         connection.setRequestProperty("Content-Type", "application/octet-stream")
@@ -161,8 +173,8 @@ object SpeedTest {
         }
     }
 
-    private fun open(url: String, method: String): HttpURLConnection {
-        return (URL(url).openConnection() as HttpURLConnection).apply {
+    private fun open(url: String, network: Network?, method: String): HttpURLConnection {
+        return (NetChecks.openUrl(url, network) as HttpURLConnection).apply {
             instanceFollowRedirects = true
             connectTimeout = 8_000
             readTimeout = 20_000
@@ -204,4 +216,6 @@ object SpeedTest {
     private const val UPLOAD_CAP_BYTES = 8_000_000L
     private const val UPLOAD_URL = "https://speed.cloudflare.com/__up"
     private const val LATENCY_HOST = "1.1.1.1"
+    private const val LATENCY_PAUSE_MS = 250L
+    private const val MAX_LATENCY_FAILURES = 5
 }

@@ -12,6 +12,13 @@ object ReportText {
         appendLine("Начало: ${result.startedAt.format(timeFormat)}")
         appendLine("Конец:  ${result.finishedAt.format(timeFormat)}")
         appendLine("Приложение: ${result.appVersion}")
+        if (result.stopped) appendLine("Статус: остановлено вручную, отчёт частичный.")
+        result.error?.let { appendLine("Ошибка: $it") }
+
+        appendLine()
+        appendLine("Выводы")
+        appendLine("------")
+        Conclusions.build(result).forEach { appendLine("• $it") }
 
         result.network?.let { network ->
             appendLine()
@@ -148,11 +155,11 @@ object ReportText {
         appendLine()
         appendLine("Скорость")
         appendLine("--------")
-        appendLine("DOWNLOAD Mbps  ${TextFormat.mbpsNumber(speed.downloadMbps)}")
-        appendLine("UPLOAD Mbps    ${TextFormat.mbpsNumber(speed.uploadMbps)}")
-        appendLine("Ping ms        ${TextFormat.latencyMs(speed.pingMs)}")
-        appendLine("↓ загрузка     ${TextFormat.latencyMs(speed.downloadLatencyMs)} мс")
-        appendLine("↑ отдача       ${TextFormat.latencyMs(speed.uploadLatencyMs)} мс")
+        appendLine("Загрузка, Мбит/с      ${TextFormat.mbpsNumber(speed.downloadMbps)}")
+        appendLine("Отдача, Мбит/с        ${TextFormat.mbpsNumber(speed.uploadMbps)}")
+        appendLine("Пинг без нагрузки, мс ${TextFormat.latencyMs(speed.pingMs)}")
+        appendLine("Пинг при загрузке, мс ${TextFormat.latencyMs(speed.downloadLatencyMs)}")
+        appendLine("Пинг при отдаче, мс   ${TextFormat.latencyMs(speed.uploadLatencyMs)}")
         val errors = listOfNotNull(speed.downloadError, speed.uploadError)
         if (errors.isNotEmpty()) appendLine(errors.joinToString("; "))
     }

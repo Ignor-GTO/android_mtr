@@ -9,6 +9,12 @@ data class VisibleAp(
     val centerMhz: Int,
 )
 
+enum class ChannelLevel(val label: String) {
+    FREE("свободна"),
+    LIGHT("слабо"),
+    BUSY("нагружена"),
+}
+
 data class ChannelLoad(
     val frequencyMhz: Int,
     val channel: Int,
@@ -16,8 +22,10 @@ data class ChannelLoad(
     val neighbors: Int,
     val strongestDbm: Int?,
     val own: Boolean,
-    val load: String,
-)
+    val level: ChannelLevel,
+) {
+    val load: String get() = level.label
+}
 
 data class WifiSurvey(
     val connectedSsid: String?,
@@ -105,10 +113,10 @@ object WifiAnalyzer {
         }
         val strong = others.count { it.levelDbm >= -70 }
         val own = ownFrequencyMhz != null && ownFrequencyMhz == frequencyMhz
-        val load = when {
-            others.isEmpty() -> "свободна"
-            others.size >= 3 || strong >= 2 -> "нагружена"
-            else -> "слабо"
+        val level = when {
+            others.isEmpty() -> ChannelLevel.FREE
+            others.size >= 3 || strong >= 2 -> ChannelLevel.BUSY
+            else -> ChannelLevel.LIGHT
         }
         return ChannelLoad(
             frequencyMhz = frequencyMhz,
@@ -117,7 +125,7 @@ object WifiAnalyzer {
             neighbors = others.size,
             strongestDbm = here.maxOfOrNull { it.levelDbm },
             own = own,
-            load = load,
+            level = level,
         )
     }
 

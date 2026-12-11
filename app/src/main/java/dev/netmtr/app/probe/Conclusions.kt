@@ -3,6 +3,9 @@ package dev.netmtr.app.probe
 object Conclusions {
     fun build(result: TestResult): List<String> {
         val notes = mutableListOf<String>()
+        // problem = нашли что-то, что стоит показать администратору.
+        // От него зависит итоговая фраза «явных потерь не видно».
+        var problem = false
         if (result.stopped) {
             notes += "Проверка остановлена раньше конца. Ниже только то, что успело собраться."
         }
@@ -33,19 +36,29 @@ object Conclusions {
         result.gatewayPing?.let { ping ->
             if (ping.transmitted > 0 && ping.lossPercent >= 5) {
                 notes += "До шлюза ${ping.target} потери ${TextFormat.pct(ping.lossPercent)}. Чаще всего это Wi‑Fi или локальная сеть, а не магистраль провайдера."
+                problem = true
             } else if ((ping.avgMs ?: 0.0) >= 50) {
                 notes += "Высокая задержка до шлюза: ${TextFormat.msUnit(ping.avgMs)}. Проблема похожа на местное соединение."
+                problem = true
             }
         }
 
         val http = result.http
         if (http != null) {
             when {
-                http.error != null -> notes += "Проверка веб-доступа не удалась: ${http.error}."
+                http.error != null -> {
+                    notes += "Проверка веб-доступа не удалась: ${http.error}."
+                    problem = true
+                }
                 http.code == 204 -> notes += "Веб-доступ есть: контрольный адрес ответил кодом 204 за ${http.elapsedMs ?: "?"} мс."
-                http.code != null && http.code in listOf(200, 301, 302, 303, 307, 308) ->
+                http.code != null && http.code in listOf(200, 301, 302, 303, 307, 308) -> {
                     notes += "Контрольный адрес вернул код ${http.code}. Сеть может показывать страницу входа или фильтр."
-                http.code != null -> notes += "Контрольный адрес вернул код ${http.code}."
+                    problem = true
+                }
+                http.code != null -> {
+                    notes += "Контрольный адрес вернул код ${http.code}."
+                    problem = true
+                }
             }
         }
 
@@ -61,10 +74,9 @@ object Conclusions {
             }
         }
 
-        if (ping != null && ping.transmitted > 0 && ping.lossPercent >= 5) {
+        if (ping != null && (ping.received > 0 || ping.lossPercent >= 5)) {
             notes += "Пинг цели ${ping.target}: потери ${TextFormat.pct(ping.lossPercent)}, средняя ${TextFormat.msUnit(ping.avgMs)}, джиттер ${TextFormat.msUnit(ping.jitterMs)}."
-        } else if (ping != null && ping.received > 0) {
-            notes += "Пинг цели ${ping.target}: потери ${TextFormat.pct(ping.lossPercent)}, средняя ${TextFormat.msUnit(ping.avgMs)}, джиттер ${TextFormat.msUnit(ping.jitterMs)}."
+            if (ping.transmitted > 0 && ping.lossPercent >= 5) problem = true
         }
 
         val hops = result.hops
@@ -82,11 +94,13 @@ object Conclusions {
                 notes += if (laterHealthy && !hop.reachedTarget) {
                     "Прыжок ${hop.hop} (${hop.address}): потери ${TextFormat.pct(hop.lossPercent)}, дальше путь ровный. Похоже на лимит ICMP на маршрутизаторе."
                 } else {
+                    problem = true
                     "Прыжок ${hop.hop} (${hop.address}): потери ${TextFormat.pct(hop.lossPercent)}. Этот участок стоит показать администратору."
                 }
             }
             val jump = largestJump(hops)
             if (jump != null) {
+                problem = true
                 notes += "Скачок задержки между прыжком ${jump.fromHop} (${jump.fromAddress}) и ${jump.toHop} (${jump.toAddress}): +${TextFormat.ms(jump.deltaMs)} мс."
             }
             val reached = hops.any { it.reachedTarget }
@@ -95,10 +109,7 @@ object Conclusions {
             }
         }
 
-        if (notes.none { it.startsWith("Проверка остановлена") || it.startsWith("Пинг") || it.startsWith("Прыжок") || it.startsWith("До шлюза") || it.startsWith("Скачок") } &&
-            result.error == null &&
-            !result.stopped
-        ) {
+        if (!problem && result.error == null && !result.stopped) {
             val healthyPing = ping == null || ping.lossPercent < 5
             if (healthyPing && (ping != null || http?.code == 204)) {
                 notes += "По этому прогону явных потерь до цели не видно. Если сбой плавающий, повторите проверку в момент проблемы и отправьте оба отчёта."

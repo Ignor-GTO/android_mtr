@@ -5,6 +5,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -28,7 +29,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -50,6 +55,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -62,7 +68,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,6 +84,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.netmtr.app.BuildConfig
 import dev.netmtr.app.MainViewModel
 import dev.netmtr.app.RunPhase
+import dev.netmtr.app.probe.ChannelLevel
 import dev.netmtr.app.probe.ChannelLoad
 import dev.netmtr.app.probe.HopRow
 import dev.netmtr.app.probe.Hosts
@@ -138,14 +149,84 @@ fun NetMtrScreen(viewModel: MainViewModel = viewModel()) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val view = LocalView.current
-    var pendingWifiAction by remember { mutableStateOf("") }
-    var detailsOpen by remember { mutableStateOf(false) }
-    val askWifi = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+    var pendingWifiAction by rememberSaveable { mutableStateOf("") }
+    var detailsOpen by rememberSaveable { mutableStateOf(false) }
+    var askStop by remember { mutableStateOf(false) }
+    var explainWifi by remember { mutableStateOf(false) }
+    var confirmSpeed by remember { mutableStateOf(false) }
+    fun runPending() {
         when (pendingWifiAction) {
             "full" -> viewModel.runFull()
             "wifi" -> viewModel.runWifi()
             "lan" -> viewModel.runLan()
         }
+    }
+    val askWifi = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        runPending()
+    }
+    fun withWifi(action: String) {
+        pendingWifiAction = action
+        if (hasWifiPermission(context)) runPending() else explainWifi = true
+    }
+
+    // «Назад» во время проверки не должен молча её убивать.
+    BackHandler(enabled = state.running) { askStop = true }
+    BackHandler(enabled = !state.running && state.report != null) {
+        detailsOpen = false
+        viewModel.newCheck()
+    }
+
+    if (askStop) {
+        AlertDialog(
+            onDismissRequest = { askStop = false },
+            title = { Text("Остановить проверку?") },
+            text = { Text("Собранные данные останутся, их можно будет отправить частичным отчётом.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    askStop = false
+                    viewModel.stop()
+                }) { Text("Остановить") }
+            },
+            dismissButton = { TextButton(onClick = { askStop = false }) { Text("Продолжить") } },
+        )
+    }
+    if (explainWifi) {
+        AlertDialog(
+            onDismissRequest = { explainWifi = false },
+            title = { Text("Доступ к Wi‑Fi") },
+            text = {
+                Text(
+                    "Чтобы увидеть соседние сети, каналы и имя вашей сети, Android требует разрешение " +
+                        "«Устройства поблизости» или геолокацию. Приложение не сохраняет и не отправляет ваше местоположение.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    explainWifi = false
+                    askWifi.launch(wifiPermissions())
+                }) { Text("Разрешить") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    explainWifi = false
+                    runPending()
+                }) { Text("Без этого") }
+            },
+        )
+    }
+    if (confirmSpeed) {
+        AlertDialog(
+            onDismissRequest = { confirmSpeed = false },
+            title = { Text("Лимитное подключение") },
+            text = { Text("Замер скорости скачает и отправит около 28 МБ. На мобильном интернете это может стоить денег.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmSpeed = false
+                    viewModel.runSpeed()
+                }) { Text("Замерить") }
+            },
+            dismissButton = { TextButton(onClick = { confirmSpeed = false }) { Text("Отмена") } },
+        )
     }
     val savePdf = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -195,7 +276,7 @@ fun NetMtrScreen(viewModel: MainViewModel = viewModel()) {
             when {
                 state.running -> {
                     Button(
-                        onClick = viewModel::stop,
+                        onClick = { askStop = true },
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(16.dp),
@@ -250,29 +331,11 @@ fun NetMtrScreen(viewModel: MainViewModel = viewModel()) {
                 else -> SetupForm(
                     state = state,
                     viewModel = viewModel,
-                    onFull = {
-                        if (hasWifiPermission(context)) {
-                            viewModel.runFull()
-                        } else {
-                            pendingWifiAction = "full"
-                            askWifi.launch(wifiPermissions())
-                        }
-                    },
-                    onWifi = {
-                        if (hasWifiPermission(context)) {
-                            viewModel.runWifi()
-                        } else {
-                            pendingWifiAction = "wifi"
-                            askWifi.launch(wifiPermissions())
-                        }
-                    },
-                    onLan = {
-                        if (hasWifiPermission(context)) {
-                            viewModel.runLan()
-                        } else {
-                            pendingWifiAction = "lan"
-                            askWifi.launch(wifiPermissions())
-                        }
+                    onFull = { withWifi("full") },
+                    onWifi = { withWifi("wifi") },
+                    onLan = { withWifi("lan") },
+                    onSpeed = {
+                        if (viewModel.isMetered()) confirmSpeed = true else viewModel.runSpeed()
                     },
                 )
             }
@@ -350,7 +413,9 @@ private fun SetupForm(
     onFull: () -> Unit,
     onWifi: () -> Unit,
     onLan: () -> Unit,
+    onSpeed: () -> Unit,
 ) {
+    val hostError = state.error
     HeroPanel(
         eyebrow = "Spectr IT",
         title = stringResource(dev.netmtr.app.R.string.app_name),
@@ -362,6 +427,14 @@ private fun SetupForm(
         modifier = Modifier.fillMaxWidth(),
         singleLine = true,
         label = { Text("Адрес или IP") },
+        isError = hostError != null,
+        supportingText = if (hostError != null) {
+            { Text(hostError) }
+        } else {
+            null
+        },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
+        keyboardActions = KeyboardActions(onGo = { onFull() }),
     )
     Row(
         modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -381,13 +454,22 @@ private fun SetupForm(
     ) {
         Stepper("Циклы MTR", state.cycles, 10..200, true, viewModel::setCycles, Modifier.fillMaxWidth(), step = 10)
         Stepper("Прыжки", state.maxHops, 1..40, true, viewModel::setMaxHops, Modifier.fillMaxWidth())
-        DecimalStepper("Интервал, с", state.intervalTenths, 1..50, true, viewModel::setIntervalTenths, Modifier.fillMaxWidth())
+        DecimalStepper("Интервал, с", state.intervalTenths, 5..50, true, viewModel::setIntervalTenths, Modifier.fillMaxWidth())
         Text(
-            "Один цикл длится этот интервал: каждый прыжок получает один пакет.",
+            "Пакеты уходят с этим интервалом и в MTR, и в пинге. В MTR каждый прыжок получает один пакет за цикл; ответ ждём до таймаута.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Stepper("Размер, байт", state.pingSize, 32..1472, true, viewModel::setPingSize, Modifier.fillMaxWidth(), step = 8)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(64, 512, 1472).forEach { size ->
+                FilterChip(
+                    selected = state.pingSize == size,
+                    onClick = { viewModel.setPingSize(size) },
+                    label = { Text("$size") },
+                )
+            }
+        }
         Stepper("Кэш хостов", state.maxHosts, 10..200, true, viewModel::setMaxHosts, Modifier.fillMaxWidth(), step = 10)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Checkbox(checked = state.resolveNames, onCheckedChange = viewModel::setResolveNames)
@@ -399,7 +481,16 @@ private fun SetupForm(
         summary = "${state.pingCount} пакетов · таймаут ${state.timeoutSec} с",
     ) {
         Stepper("Пингов", state.pingCount, 1..50, true, viewModel::setPingCount, Modifier.fillMaxWidth())
-        Stepper("Таймаут, с", state.timeoutSec, 1..5, true, viewModel::setTimeout, Modifier.fillMaxWidth())
+        Stepper("Таймаут (пинг и MTR), с", state.timeoutSec, 1..5, true, viewModel::setTimeout, Modifier.fillMaxWidth())
+    }
+    SettingsSection(
+        title = "Отчёт",
+        summary = if (state.hidePrivate) "Личные данные скрываются" else "Полный отчёт",
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(checked = state.hidePrivate, onCheckedChange = viewModel::setHidePrivate)
+            Text("Скрывать MAC и имена устройств, имя Wi‑Fi и внешний IP")
+        }
     }
     Button(
         onClick = onFull,
@@ -414,7 +505,7 @@ private fun SetupForm(
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         ActionTile("Пинг", viewModel::runPing, Modifier.weight(1f))
-        ActionTile("Скорость", viewModel::runSpeed, Modifier.weight(1f))
+        ActionTile("Скорость", onSpeed, Modifier.weight(1f))
     }
     ActionTile("Частоты Wi‑Fi", onWifi, Modifier.fillMaxWidth())
     ActionTile("Устройства в сети", onLan, Modifier.fillMaxWidth())
@@ -491,8 +582,18 @@ private fun BriefReport(state: dev.netmtr.app.UiState) {
             )
         }
     }
+    if (state.conclusions.isNotEmpty()) {
+        SectionCard("Выводы") {
+            state.conclusions.forEach { note ->
+                Text("• $note", style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+    }
     state.speed?.let { speed -> BriefSpeed(speed) }
-    state.pingSummary?.let { summary ->
+    state.gatewayPing?.let { summary ->
+        SectionCard("Пинг шлюза ${summary.target}") { StatRow(summary) }
+    }
+    state.pingSummary?.takeIf { it != state.gatewayPing }?.let { summary ->
         SectionCard("Пинг ${summary.target}") {
             if ((summary.avgMs ?: 99.0) < 2.0 && !Hosts.isPrivate(summary.target)) {
                 Text(
@@ -530,13 +631,13 @@ private fun BriefSpeed(speed: SpeedResult) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text("Скорость", color = Color.White, style = MaterialTheme.typography.titleMedium)
             Row(Modifier.fillMaxWidth()) {
-                Metric("Загрузка Mbps", TextFormat.mbpsNumber(speed.downloadMbps), Color(0xFF3DDC97), Modifier.weight(1f), labelColor = Color(0xFF9AA0A6))
-                Metric("Отдача Mbps", TextFormat.mbpsNumber(speed.uploadMbps), Color(0xFFC084FC), Modifier.weight(1f), labelColor = Color(0xFF9AA0A6))
+                Metric("Загрузка, Мбит/с", TextFormat.mbpsNumber(speed.downloadMbps), Color(0xFF3DDC97), Modifier.weight(1f), labelColor = Color(0xFF9AA0A6))
+                Metric("Отдача, Мбит/с", TextFormat.mbpsNumber(speed.uploadMbps), Color(0xFFC084FC), Modifier.weight(1f), labelColor = Color(0xFF9AA0A6))
             }
             Row(Modifier.fillMaxWidth()) {
-                Metric("Пинг мс", TextFormat.latencyMs(speed.pingMs), Color(0xFFF5C518), Modifier.weight(1f), labelColor = Color(0xFF9AA0A6))
-                Metric("↓ мс", TextFormat.latencyMs(speed.downloadLatencyMs), Color(0xFF2EC4B6), Modifier.weight(1f), labelColor = Color(0xFF9AA0A6))
-                Metric("↑ мс", TextFormat.latencyMs(speed.uploadLatencyMs), Color(0xFFB388FF), Modifier.weight(1f), labelColor = Color(0xFF9AA0A6))
+                Metric("Пинг, мс", TextFormat.latencyMs(speed.pingMs), Color(0xFFF5C518), Modifier.weight(1f), labelColor = Color(0xFF9AA0A6))
+                Metric("При ↓, мс", TextFormat.latencyMs(speed.downloadLatencyMs), Color(0xFF2EC4B6), Modifier.weight(1f), labelColor = Color(0xFF9AA0A6))
+                Metric("При ↑, мс", TextFormat.latencyMs(speed.uploadLatencyMs), Color(0xFFB388FF), Modifier.weight(1f), labelColor = Color(0xFF9AA0A6))
             }
         }
     }
@@ -555,8 +656,8 @@ private fun BriefWifi(survey: WifiSurvey) {
                     Metric("Канал", survey.connectedChannel?.toString() ?: "—", modifier = Modifier.weight(1f))
                     Metric("Диапазон", survey.connectedBand ?: "—", modifier = Modifier.weight(1f))
                 }
-                val busy = survey.channels.count { it.load == "нагружена" }
-                val free = survey.channels.count { it.band == "2.4 ГГц" && it.load == "свободна" }
+                val busy = survey.channels.count { it.level == ChannelLevel.BUSY }
+                val free = survey.channels.count { it.band == "2.4 ГГц" && it.level == ChannelLevel.FREE }
                 Row(Modifier.fillMaxWidth()) {
                     Metric("Нагружены", busy.toString(), modifier = Modifier.weight(1f))
                     Metric("Свободны 2.4", free.toString(), modifier = Modifier.weight(1f))
@@ -593,12 +694,18 @@ private fun Metric(
 @Composable
 private fun FullReport(state: dev.netmtr.app.UiState) {
     HeroPanel(eyebrow = "Развёрнутый отчёт", title = state.host, detail = state.status)
+    if (state.conclusions.isNotEmpty()) {
+        SectionCard("Выводы") {
+            state.conclusions.forEach { note -> Text("• $note", style = MaterialTheme.typography.bodyMedium) }
+        }
+    }
     if (state.hops.isNotEmpty()) HopCard(state.hops)
     if (state.info.isNotEmpty()) InfoCard(state.info)
+    state.gatewayPing?.let { PingCard(it, "Пинг шлюза") }
     state.speed?.let { SpeedCard(it) }
     state.wifi?.let { WifiCard(it) }
     state.lan?.let { DevicesCard(it) }
-    state.pingSummary?.let { PingCard(it) }
+    state.pingSummary?.takeIf { it != state.gatewayPing }?.let { PingCard(it) }
 }
 
 @Composable
@@ -707,10 +814,10 @@ private fun InfoCard(lines: List<String>) {
 }
 
 @Composable
-private fun PingCard(summary: PingSummary) {
+private fun PingCard(summary: PingSummary, title: String = "Пинг") {
     AppCard {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Пинг ${summary.target}", style = MaterialTheme.typography.titleMedium)
+            Text("$title ${summary.target}", style = MaterialTheme.typography.titleMedium)
             if ((summary.avgMs ?: 99.0) < 2.0 && !Hosts.isPrivate(summary.target)) {
                 Text(
                     "Слишком быстро для узла в интернете. Ответ, скорее всего, отдал VPN.",
@@ -750,6 +857,7 @@ private fun Stepper(
             FilledTonalIconButton(
                 onClick = { onChange(value - step) },
                 enabled = enabled && value - step >= range.first,
+                modifier = Modifier.semantics { contentDescription = "Уменьшить: $label" },
             ) { Text("−") }
             Text(
                 value.toString(),
@@ -760,6 +868,7 @@ private fun Stepper(
             FilledTonalIconButton(
                 onClick = { onChange(value + step) },
                 enabled = enabled && value + step <= range.last,
+                modifier = Modifier.semantics { contentDescription = "Увеличить: $label" },
             ) { Text("+") }
         }
     }
@@ -780,6 +889,7 @@ private fun DecimalStepper(
             FilledTonalIconButton(
                 onClick = { onChange(tenths - 1) },
                 enabled = enabled && tenths > range.first,
+                modifier = Modifier.semantics { contentDescription = "Уменьшить: $label" },
             ) { Text("−") }
             Text(
                 String.format(java.util.Locale.US, "%.1f", tenths / 10.0),
@@ -790,6 +900,7 @@ private fun DecimalStepper(
             FilledTonalIconButton(
                 onClick = { onChange(tenths + 1) },
                 enabled = enabled && tenths < range.last,
+                modifier = Modifier.semantics { contentDescription = "Увеличить: $label" },
             ) { Text("+") }
         }
     }
@@ -805,8 +916,8 @@ private fun SpeedCard(speed: SpeedResult) {
     ) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
             Row(Modifier.fillMaxWidth()) {
-                SpeedFigure("DOWNLOAD Mbps", TextFormat.mbpsNumber(speed.downloadMbps), Color(0xFF3DDC97), Modifier.weight(1f))
-                SpeedFigure("UPLOAD Mbps", TextFormat.mbpsNumber(speed.uploadMbps), Color(0xFFC084FC), Modifier.weight(1f))
+                SpeedFigure("Загрузка, Мбит/с", TextFormat.mbpsNumber(speed.downloadMbps), Color(0xFF3DDC97), Modifier.weight(1f))
+                SpeedFigure("Отдача, Мбит/с", TextFormat.mbpsNumber(speed.uploadMbps), Color(0xFFC084FC), Modifier.weight(1f))
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -814,7 +925,7 @@ private fun SpeedCard(speed: SpeedResult) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("Ping ms", color = Color(0xFFF5C518), style = MaterialTheme.typography.labelMedium)
+                    Text("Пинг, мс", color = Color(0xFFF5C518), style = MaterialTheme.typography.labelMedium)
                     Text(
                         TextFormat.latencyMs(speed.pingMs),
                         color = Color.White,
@@ -872,15 +983,15 @@ private fun WifiCard(survey: WifiSurvey) {
 
 @Composable
 private fun ChannelRow(channel: ChannelLoad) {
-    val color = when (channel.load) {
-        "нагружена" -> Spectr.rose
-        "слабо" -> Spectr.amber
-        else -> Spectr.emerald
+    val color = when (channel.level) {
+        ChannelLevel.BUSY -> Spectr.rose
+        ChannelLevel.LIGHT -> Spectr.amber
+        ChannelLevel.FREE -> Spectr.emerald
     }
-    val fill = when (channel.load) {
-        "нагружена" -> 0.92f
-        "слабо" -> 0.48f
-        else -> 0.16f
+    val fill = when (channel.level) {
+        ChannelLevel.BUSY -> 0.92f
+        ChannelLevel.LIGHT -> 0.48f
+        ChannelLevel.FREE -> 0.16f
     }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -999,11 +1110,15 @@ private fun LatencyBars(samples: List<Double>, color: Color) {
 private fun HopTable(hops: List<HopRow>) {
     Column {
         hops.forEach { row ->
+            // Потери на промежуточном прыжке при чистых следующих — обычно лимит ICMP,
+            // а не обрыв. Такие показываем жёлтым, красным — только настоящие потери.
+            val laterHealthy = hops.any { later -> later.hop > row.hop && later.received > 0 && later.lossPercent < 5 }
             val accent = when {
-                row.received == 0 -> MaterialTheme.colorScheme.outline
+                row.received == 0 -> Spectr.slate500
+                row.lossPercent >= 10 && laterHealthy && !row.reachedTarget -> Spectr.amber700
                 row.lossPercent >= 10 -> Spectr.rose
-                row.reachedTarget -> Spectr.emerald
-                else -> Spectr.indigo500
+                row.reachedTarget -> Spectr.emerald700
+                else -> Spectr.indigo
             }
             Row(
                 modifier = Modifier
@@ -1029,18 +1144,19 @@ private fun HopTable(hops: List<HopRow>) {
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        "потери ${TextFormat.pct(row.lossPercent)} · ${row.received}/${row.sent} · " +
-                            "лучш ${TextFormat.ms(row.bestMs)} · сред ${TextFormat.ms(row.avgMs)} · " +
-                            "худш ${TextFormat.ms(row.worstMs)} · посл ${TextFormat.ms(row.lastMs)} · джит ${TextFormat.ms(row.jitterMs)}",
+                        "потери ${TextFormat.pct(row.lossPercent)} · ${row.received}/${row.sent} · джит ${TextFormat.ms(row.jitterMs)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        "лучш ${TextFormat.ms(row.bestMs)} · худш ${TextFormat.ms(row.worstMs)} · посл ${TextFormat.ms(row.lastMs)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 Text(
                     TextFormat.msUnit(row.avgMs),
-                    color = accent,
+                    color = if (row.received == 0) MaterialTheme.colorScheme.onSurfaceVariant else accent,
                     style = MaterialTheme.typography.labelLarge,
                 )
             }

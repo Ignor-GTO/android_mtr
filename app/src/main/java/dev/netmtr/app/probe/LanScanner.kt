@@ -209,10 +209,17 @@ class LanScanner(private val ping: PingClient) {
     private fun runText(command: List<String>): String {
         return runCatching {
             val process = ProcessBuilder(command).redirectErrorStream(true).start()
-            val finished = process.waitFor(2, TimeUnit.SECONDS)
-            val text = process.inputStream.bufferedReader().readText()
-            if (!finished) process.destroy()
-            text
+            try {
+                // Сначала ждём и при необходимости убиваем процесс, потом читаем:
+                // иначе чтение зависнет вместе с процессом.
+                if (!process.waitFor(2, TimeUnit.SECONDS)) {
+                    process.destroyForcibly()
+                    process.waitFor(1, TimeUnit.SECONDS)
+                }
+                process.inputStream.bufferedReader().use { it.readText() }
+            } finally {
+                if (process.isAlive) process.destroyForcibly()
+            }
         }.getOrDefault("")
     }
 

@@ -27,7 +27,11 @@ fun isTelegramPackage(packageName: String): Boolean {
         "exteragram" in name
 }
 
-fun shareReport(context: Context, plain: String, telegramHtml: String, subject: String, pdf: Uri) {
+/**
+ * Почте и обычным приложениям уходит полный текст, мессенджерам Telegram —
+ * короткая подпись (там лимит 1024 символа на подпись к файлу). PDF прикладывается всегда.
+ */
+fun shareReport(context: Context, plain: String, telegramText: String, subject: String, pdf: Uri) {
     val probe = Intent(Intent.ACTION_SEND).apply {
         type = "application/pdf"
         putExtra(Intent.EXTRA_STREAM, pdf)
@@ -50,8 +54,7 @@ fun shareReport(context: Context, plain: String, telegramHtml: String, subject: 
             type = "application/pdf"
             putExtra(Intent.EXTRA_STREAM, pdf)
             putExtra(Intent.EXTRA_SUBJECT, subject)
-            putExtra(Intent.EXTRA_TEXT, if (forTelegram) telegramHtml else plain)
-            if (forTelegram) putExtra(Intent.EXTRA_HTML_TEXT, telegramHtml)
+            putExtra(Intent.EXTRA_TEXT, if (forTelegram) telegramText else plain)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             clipData = ClipData.newRawUri("report", pdf)
         }

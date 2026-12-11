@@ -20,8 +20,8 @@ android {
         applicationId = "uz.spi.netmtr_2"
         minSdk = 26
         targetSdk = 36
-        versionCode = 16
-        versionName = "2.4.2"
+        versionCode = 17
+        versionName = "2.5.0"
     }
 
     signingConfigs {

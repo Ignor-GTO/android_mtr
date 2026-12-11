@@ -1,7 +1,9 @@
 package dev.netmtr.app
 
 import android.app.Application
+import android.content.Context
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
 import android.os.PowerManager
 import androidx.lifecycle.AndroidViewModel
@@ -20,6 +22,9 @@ import dev.netmtr.app.probe.PdfReport
 import dev.netmtr.app.probe.PingClient
 import dev.netmtr.app.probe.PingSummary
 import dev.netmtr.app.probe.ProbeException
+import dev.netmtr.app.probe.Conclusions
+import dev.netmtr.app.probe.ChannelLevel
+import dev.netmtr.app.probe.Redact
 import dev.netmtr.app.probe.ReportText
 import dev.netmtr.app.probe.RouteBind
 import dev.netmtr.app.probe.SpeedResult
@@ -56,6 +61,8 @@ enum class RunPhase {
     LAN,
 }
 
+private const val IDLE_STATUS = "Укажите адрес и запустите проверку. Отчёт никуда не уходит, пока вы сами его не отправите."
+
 data class UiState(
     val host: String = "8.8.8.8",
     val cycles: Int = 100,
@@ -66,12 +73,15 @@ data class UiState(
     val pingSize: Int = 64,
     val maxHosts: Int = 60,
     val resolveNames: Boolean = false,
+    val hidePrivate: Boolean = false,
     val running: Boolean = false,
-    val status: String = "Укажите адрес и запустите проверку. Отчёт никуда не уходит, пока вы сами его не отправите.",
+    val status: String = IDLE_STATUS,
     val progress: Float? = null,
     val info: List<String> = emptyList(),
     val hops: List<HopRow> = emptyList(),
     val pingSummary: PingSummary? = null,
+    val gatewayPing: PingSummary? = null,
+    val conclusions: List<String> = emptyList(),
     val speed: SpeedResult? = null,
     val wifi: WifiSurvey? = null,
     val lan: LanSurvey? = null,
@@ -80,27 +90,70 @@ data class UiState(
     val phase: RunPhase = RunPhase.IDLE,
 )
 
+private const val MIN_INTERVAL_TENTHS = 5
+
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val ping = PingClient()
     private val mtr = MtrEngine(ping)
-    private val _state = MutableStateFlow(UiState())
+    private val prefs = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    private val _state = MutableStateFlow(loadSettings())
     val state: StateFlow<UiState> = _state.asStateFlow()
     private var job: Job? = null
     private var lastResult: TestResult? = null
 
     fun setHost(value: String) {
         if (_state.value.running) return
-        _state.update { it.copy(host = value.take(253)) }
+        _state.update { it.copy(host = value.take(253), error = null) }
+        saveSettings()
     }
 
     fun setCycles(value: Int) = setNumber { it.copy(cycles = value.coerceIn(10, 200)) }
     fun setMaxHops(value: Int) = setNumber { it.copy(maxHops = value.coerceIn(1, 40)) }
     fun setTimeout(value: Int) = setNumber { it.copy(timeoutSec = value.coerceIn(1, 5)) }
     fun setPingCount(value: Int) = setNumber { it.copy(pingCount = value.coerceIn(1, 50)) }
-    fun setIntervalTenths(value: Int) = setNumber { it.copy(intervalTenths = value.coerceIn(1, 50)) }
+    fun setIntervalTenths(value: Int) = setNumber { it.copy(intervalTenths = value.coerceIn(MIN_INTERVAL_TENTHS, 50)) }
     fun setPingSize(value: Int) = setNumber { it.copy(pingSize = value.coerceIn(32, 1472)) }
     fun setMaxHosts(value: Int) = setNumber { it.copy(maxHosts = value.coerceIn(10, 200)) }
     fun setResolveNames(value: Boolean) = setNumber { it.copy(resolveNames = value) }
+    fun setHidePrivate(value: Boolean) = setNumber { it.copy(hidePrivate = value) }
+
+    /** Подключение лимитное (обычно мобильная сеть): замер скорости тратит трафик. */
+    fun isMetered(): Boolean {
+        val connectivity = getApplication<Application>().getSystemService(ConnectivityManager::class.java)
+        return connectivity?.isActiveNetworkMetered == true
+    }
+
+    private fun loadSettings(): UiState {
+        val defaults = UiState()
+        return defaults.copy(
+            host = prefs.getString("host", null) ?: defaults.host,
+            cycles = prefs.getInt("cycles", defaults.cycles).coerceIn(10, 200),
+            maxHops = prefs.getInt("maxHops", defaults.maxHops).coerceIn(1, 40),
+            timeoutSec = prefs.getInt("timeoutSec", defaults.timeoutSec).coerceIn(1, 5),
+            pingCount = prefs.getInt("pingCount", defaults.pingCount).coerceIn(1, 50),
+            intervalTenths = prefs.getInt("intervalTenths", defaults.intervalTenths).coerceIn(MIN_INTERVAL_TENTHS, 50),
+            pingSize = prefs.getInt("pingSize", defaults.pingSize).coerceIn(32, 1472),
+            maxHosts = prefs.getInt("maxHosts", defaults.maxHosts).coerceIn(10, 200),
+            resolveNames = prefs.getBoolean("resolveNames", defaults.resolveNames),
+            hidePrivate = prefs.getBoolean("hidePrivate", defaults.hidePrivate),
+        )
+    }
+
+    private fun saveSettings() {
+        val current = _state.value
+        prefs.edit()
+            .putString("host", current.host)
+            .putInt("cycles", current.cycles)
+            .putInt("maxHops", current.maxHops)
+            .putInt("timeoutSec", current.timeoutSec)
+            .putInt("pingCount", current.pingCount)
+            .putInt("intervalTenths", current.intervalTenths)
+            .putInt("pingSize", current.pingSize)
+            .putInt("maxHosts", current.maxHosts)
+            .putBoolean("resolveNames", current.resolveNames)
+            .putBoolean("hidePrivate", current.hidePrivate)
+            .apply()
+    }
 
     fun runFull() = launch(TestMode.FULL) { draft -> runFull(draft) }
     fun runMtr() = launch(TestMode.MTR) { draft -> runPath(draft, cycles = _state.value.cycles) }
@@ -122,6 +175,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 report = null,
                 hops = emptyList(),
                 pingSummary = null,
+                gatewayPing = null,
+                conclusions = emptyList(),
                 speed = null,
                 wifi = null,
                 lan = null,
@@ -129,7 +184,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 error = null,
                 progress = null,
                 phase = RunPhase.IDLE,
-                status = "Укажите адрес и запустите проверку. Отчёт никуда не уходит, пока вы сами его не отправите.",
+                status = IDLE_STATUS,
             )
         }
     }
@@ -157,6 +212,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun setNumber(block: (UiState) -> UiState) {
         if (_state.value.running) return
         _state.update(block)
+        saveSettings()
     }
 
     private fun launch(mode: TestMode, block: suspend (Draft) -> Unit) {
@@ -167,6 +223,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val draft = Draft(mode, host)
+        saveSettings()
         _state.update {
             it.copy(
                 running = true,
@@ -175,6 +232,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 report = null,
                 hops = emptyList(),
                 pingSummary = null,
+                gatewayPing = null,
+                conclusions = emptyList(),
                 speed = null,
                 wifi = null,
                 lan = null,
@@ -194,6 +253,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         job = viewModelScope.launch {
             val lock = wakeLock()
             var held = false
+            ProbeService.start(getApplication(), "Идёт проверка: ${mode.title}")
             try {
                 lock.acquire(90 * 60 * 1000L)
                 held = true
@@ -207,6 +267,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 publish(draft, stopped = false)
             } finally {
                 if (held && lock.isHeld) lock.release()
+                ProbeService.stop(getApplication())
                 _state.update { current -> current.copy(running = false) }
             }
         }
@@ -222,16 +283,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         runWifiSurvey(draft)
         runLanScan(draft)
         _state.update { it.copy(phase = RunPhase.EDGE, status = "DNS, веб и внешний адрес…", progress = null) }
+        val direct = directNetwork()
         coroutineScope {
-            val edgeTask = async { NetChecks.edge() }
+            val edgeTask = async { NetChecks.edge(direct) }
             val names = buildList {
                 add("google.com")
                 add("cloudflare.com")
                 if (!Hosts.isIp(draft.host)) add(draft.host)
             }
-            val dnsTask = async { names.map { NetChecks.dns(it) } }
-            val httpTask = async { NetChecks.httpGenerate204() }
-            val tcpTask = async { NetChecks.tcp(draft.host) }
+            val dnsTask = async { names.map { NetChecks.dns(it, direct) } }
+            val httpTask = async { NetChecks.httpGenerate204(direct) }
+            val tcpTask = async { NetChecks.tcp(draft.host, network = direct) }
             val edge = edgeTask.await()
             draft.publicIp = edge.ip
             draft.colo = edge.colo
@@ -246,11 +308,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (gateway != null) {
             _state.update { it.copy(phase = RunPhase.GATEWAY, progress = 0f, status = "Пинг шлюза $gateway") }
             try {
-                draft.gatewayPing = offVpn { bind -> ping.pingMany(gateway, count = settings.pingCount, timeoutSec = settings.timeoutSec, payloadBytes = settings.pingSize, bind = bind) { summary ->
+                draft.gatewayPing = offVpn { bind -> ping.pingMany(gateway, count = settings.pingCount, timeoutSec = settings.timeoutSec, payloadBytes = settings.pingSize, bind = bind, intervalSec = settings.intervalTenths / 10.0) { summary ->
                     draft.gatewayPing = summary
                     _state.update {
                         it.copy(
                             pingSummary = summary,
+                            gatewayPing = summary,
                             phase = RunPhase.GATEWAY,
                             progress = (summary.transmitted.toFloat() / settings.pingCount.coerceAtLeast(1)).coerceIn(0f, 1f),
                             status = "Пинг шлюза: ${summary.received} из ${summary.transmitted}",
@@ -265,17 +328,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         refreshInfo(draft)
         _state.update { it.copy(phase = RunPhase.PING, progress = 0f, pingSummary = null, status = "Пинг ${draft.host}") }
-        draft.targetPing = offVpn { bind ->
-            ping.pingMany(draft.host, settings.pingCount, settings.timeoutSec, settings.pingSize, bind = bind) { summary ->
-            _state.update {
-                it.copy(
-                    pingSummary = summary,
-                    phase = RunPhase.PING,
-                    progress = (summary.transmitted.toFloat() / settings.pingCount.coerceAtLeast(1)).coerceIn(0f, 1f),
-                    status = "Пинг цели: ${summary.received} из ${summary.transmitted}",
-                )
-            }
-            }
+        try {
+            draft.targetPing = pingTarget(draft, settings)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            // Цель может не отвечать на ICMP. MTR и скорость всё равно нужны.
+            draft.remarks += "Пинг цели не выполнился: ${error.message ?: "ошибка"}"
         }
         noteLocalEcho(draft)
         refreshInfo(draft)
@@ -287,8 +346,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         } catch (error: Exception) {
             pathError = error.message ?: "Ошибка трассировки"
         }
-        runSpeed(draft)
+        if (draft.network?.metered == true) {
+            draft.remarks += "Замер скорости пропущен: подключение лимитное. Запустите «Скорость» отдельно, если трафик не жалко."
+            refreshInfo(draft)
+        } else {
+            runSpeed(draft)
+        }
         if (pathError != null) throw ProbeException(pathError)
+    }
+
+    private suspend fun pingTarget(draft: Draft, settings: UiState): PingSummary {
+        return offVpn { bind ->
+            ping.pingMany(draft.host, settings.pingCount, settings.timeoutSec, settings.pingSize, bind = bind, intervalSec = settings.intervalTenths / 10.0) { summary ->
+            draft.targetPing = summary
+            _state.update {
+                it.copy(
+                    pingSummary = summary,
+                    phase = RunPhase.PING,
+                    progress = (summary.transmitted.toFloat() / settings.pingCount.coerceAtLeast(1)).coerceIn(0f, 1f),
+                    status = "Пинг цели: ${summary.received} из ${summary.transmitted}",
+                )
+            }
+            }
+        }
     }
 
     private suspend fun runPing(draft: Draft) {
@@ -297,7 +377,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         captureNetwork(draft)
         _state.update { it.copy(phase = RunPhase.PING, progress = 0f, status = "Пинг ${draft.host}") }
         draft.targetPing = offVpn { bind ->
-            ping.pingMany(draft.host, settings.pingCount, settings.timeoutSec, settings.pingSize, bind = bind) { summary ->
+            ping.pingMany(draft.host, settings.pingCount, settings.timeoutSec, settings.pingSize, bind = bind, intervalSec = settings.intervalTenths / 10.0) { summary ->
+            draft.targetPing = summary
             _state.update {
                 it.copy(
                     pingSummary = summary,
@@ -354,7 +435,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun runSpeed(draft: Draft) {
         if (draft.network == null) captureNetwork(draft)
         _state.update { it.copy(phase = RunPhase.SPEED, progress = null, status = "Замер скорости…") }
-        val speed = SpeedTest.measure { status ->
+        val speed = SpeedTest.measure(directNetwork()) { status ->
             _state.update { it.copy(phase = RunPhase.SPEED, status = status, progress = null) }
         }
         draft.speed = speed
@@ -384,6 +465,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             maxHosts = settings.maxHosts,
             bind = bind,
         ) { progress ->
+            // Копим строки сразу: при остановке или ошибке они попадут в отчёт.
+            draft.hops = progress.hops
             val fraction = (
                 (progress.cycle - 1) + progress.ttl.toFloat() / progress.limit.coerceAtLeast(1)
                 ) / progress.cycles.coerceAtLeast(1)
@@ -402,6 +485,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         draft.overheadApplied = ping.overheadApplied
         _state.update { it.copy(hops = hops) }
         noteLocalEcho(draft)
+    }
+
+    private fun directNetwork(): Network? {
+        val connectivity = getApplication<Application>().getSystemService(ConnectivityManager::class.java)
+        return RouteBind.direct(connectivity)?.network
     }
 
     private suspend fun <T> offVpn(block: suspend (String?) -> T): T {
@@ -464,8 +552,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             lines += "Шлюз ${summary.target}: потери ${TextFormat.pct(summary.lossPercent)}, средняя ${TextFormat.msUnit(summary.avgMs)}"
         }
         draft.speed?.let { speed ->
-            lines += "DOWNLOAD Mbps ${TextFormat.mbpsNumber(speed.downloadMbps)} · UPLOAD Mbps ${TextFormat.mbpsNumber(speed.uploadMbps)}"
-            lines += "Ping ms ${TextFormat.latencyMs(speed.pingMs)} · ↓ ${TextFormat.latencyMs(speed.downloadLatencyMs)} · ↑ ${TextFormat.latencyMs(speed.uploadLatencyMs)}"
+            lines += "Скорость: ↓ ${TextFormat.mbps(speed.downloadMbps)} · ↑ ${TextFormat.mbps(speed.uploadMbps)}"
+            lines += "Пинг при замере, мс: ${TextFormat.latencyMs(speed.pingMs)} · ↓ ${TextFormat.latencyMs(speed.downloadLatencyMs)} · ↑ ${TextFormat.latencyMs(speed.uploadLatencyMs)}"
         }
         draft.lan?.let { survey ->
             if (survey.error != null) {
@@ -477,8 +565,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         draft.wifi?.let { survey ->
             lines += survey.routerLine()
             if (survey.error == null) {
-                val busy = survey.channels.filter { it.load == "нагружена" }
-                val free = survey.channels.filter { it.band == "2.4 ГГц" && it.load == "свободна" }
+                val busy = survey.channels.filter { it.level == ChannelLevel.BUSY }
+                val free = survey.channels.filter { it.band == "2.4 ГГц" && it.level == ChannelLevel.FREE }
                 lines += "Нагружены: ${busy.joinToString { "канал ${it.channel} (${it.band})" }.ifBlank { "нет" }}"
                 lines += "Свободны 2.4 ГГц: ${free.joinToString { it.channel.toString() }.ifBlank { "нет" }}"
             }
@@ -488,16 +576,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun publish(draft: Draft, stopped: Boolean) {
-        val result = draft.toResult(stopped, BuildConfig.VERSION_NAME)
+        val full = draft.toResult(stopped, BuildConfig.VERSION_NAME)
+        // На экране показываем всё, а в отправляемый отчёт — по настройке приватности.
+        val result = if (_state.value.hidePrivate) Redact.apply(full) else full
         lastResult = result
         _state.update {
             it.copy(
                 report = ReportText.build(result),
+                conclusions = Conclusions.build(full),
+                gatewayPing = full.gatewayPing ?: it.gatewayPing,
                 hops = result.hops.ifEmpty { it.hops },
                 pingSummary = result.targetPing ?: it.pingSummary,
                 speed = result.speed ?: it.speed,
-                wifi = result.wifi ?: it.wifi,
-                lan = result.lan ?: it.lan,
+                wifi = full.wifi ?: it.wifi,
+                lan = full.lan ?: it.lan,
                 info = it.info,
                 error = result.error,
                 progress = 1f,
@@ -527,9 +619,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val dns = mutableListOf<DnsResult>()
         var http: HttpResult? = null
         var tcp: TcpResult? = null
-        var gatewayPing: PingSummary? = null
-        var targetPing: PingSummary? = null
-        var hops: List<HopRow> = emptyList()
+        @Volatile var gatewayPing: PingSummary? = null
+        @Volatile var targetPing: PingSummary? = null
+        @Volatile var hops: List<HopRow> = emptyList()
         var cycles: Int? = null
         var maxHops: Int? = null
         var timeoutSec: Int? = null
@@ -542,8 +634,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         var pingBytes: Int? = null
         var hostCache: Int? = null
         var resolveNames: Boolean? = null
-        var wifi: WifiSurvey? = null
-        var lan: LanSurvey? = null
+        @Volatile var wifi: WifiSurvey? = null
+        @Volatile var lan: LanSurvey? = null
 
         fun toResult(stopped: Boolean, version: String): TestResult {
             return TestResult(
