@@ -25,6 +25,9 @@ import dev.netmtr.app.probe.ProbeException
 import dev.netmtr.app.probe.Conclusions
 import dev.netmtr.app.probe.ChannelLevel
 import dev.netmtr.app.probe.Redact
+import dev.netmtr.app.probe.tr
+import dev.netmtr.app.probe.AppLanguage
+import dev.netmtr.app.probe.Lang
 import dev.netmtr.app.history.HistoryEntry
 import dev.netmtr.app.history.HistoryStore
 import dev.netmtr.app.probe.Ipv6Check
@@ -66,7 +69,10 @@ enum class RunPhase {
     LAN,
 }
 
-private const val IDLE_STATUS = "Укажите адрес и запустите проверку. Отчёт никуда не уходит, пока вы сами его не отправите."
+private fun idleStatus() = tr(
+    "Укажите адрес и запустите проверку. Отчёт никуда не уходит, пока вы сами его не отправите.",
+    "Enter an address and start a check. The report goes nowhere until you send it yourself.",
+)
 
 data class UiState(
     val host: String = "8.8.8.8",
@@ -79,8 +85,9 @@ data class UiState(
     val maxHosts: Int = 60,
     val resolveNames: Boolean = false,
     val hidePrivate: Boolean = false,
+    val language: AppLanguage = AppLanguage.SYSTEM,
     val running: Boolean = false,
-    val status: String = IDLE_STATUS,
+    val status: String = idleStatus(),
     val progress: Float? = null,
     val info: List<String> = emptyList(),
     val hops: List<HopRow> = emptyList(),
@@ -160,6 +167,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setResolveNames(value: Boolean) = setNumber { it.copy(resolveNames = value) }
     fun setHidePrivate(value: Boolean) = setNumber { it.copy(hidePrivate = value) }
 
+    /** Язык меняется сразу: подписи интерфейса пересобираются, новые отчёты выходят на выбранном языке. */
+    fun setLanguage(value: AppLanguage) {
+        if (_state.value.running) return
+        Lang.apply(value)
+        _state.update {
+            val idle = it.phase == RunPhase.IDLE && it.report == null
+            it.copy(language = value, status = if (idle) idleStatus() else it.status)
+        }
+        saveSettings()
+    }
+
     /** Подключение лимитное (обычно мобильная сеть): замер скорости тратит трафик. */
     fun isMetered(): Boolean {
         val connectivity = getApplication<Application>().getSystemService(ConnectivityManager::class.java)
@@ -167,7 +185,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun loadSettings(): UiState {
-        val defaults = UiState()
+        val language = prefs.getString("language", null)
+            ?.let { saved -> AppLanguage.entries.firstOrNull { it.name == saved } }
+            ?: AppLanguage.SYSTEM
+        Lang.apply(language)
+        val defaults = UiState(language = language)
         return defaults.copy(
             host = prefs.getString("host", null) ?: defaults.host,
             cycles = prefs.getInt("cycles", defaults.cycles).coerceIn(10, 200),
@@ -195,6 +217,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             .putInt("maxHosts", current.maxHosts)
             .putBoolean("resolveNames", current.resolveNames)
             .putBoolean("hidePrivate", current.hidePrivate)
+            .putString("language", current.language.name)
             .apply()
     }
 
@@ -228,7 +251,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 error = null,
                 progress = null,
                 phase = RunPhase.IDLE,
-                status = IDLE_STATUS,
+                status = idleStatus(),
             )
         }
     }
@@ -236,16 +259,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun telegramText(): String? = lastResult?.let(TelegramReport::build)
 
     suspend fun writePdf(uri: Uri) {
-        val result = lastResult ?: error("Сначала выполните проверку")
+        val result = lastResult ?: error(tr("Сначала выполните проверку", "Run a check first"))
         withContext(Dispatchers.IO) {
             val stream = getApplication<Application>().contentResolver.openOutputStream(uri)
-                ?: error("Не удалось открыть файл")
+                ?: error(tr("Не удалось открыть файл", "Could not open the file"))
             stream.use { PdfReport.write(result, it) }
         }
     }
 
     suspend fun sharePdfUri(): Uri = withContext(Dispatchers.IO) {
-        val result = lastResult ?: error("Сначала выполните проверку")
+        val result = lastResult ?: error(tr("Сначала выполните проверку", "Run a check first"))
         val app = getApplication<Application>()
         val dir = java.io.File(app.cacheDir, "reports").apply { mkdirs() }
         val file = java.io.File(dir, "SpectrIT-NetMTR-2.pdf")
@@ -263,7 +286,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (_state.value.running) return
         val host = Hosts.normalize(_state.value.host)
         if (host == null) {
-            _state.update { it.copy(error = "Введите IP или домен без пробелов и служебных символов.") }
+            _state.update { it.copy(error = tr("Введите IP или домен без пробелов и служебных символов.", "Enter an IP or domain without spaces or special characters.")) }
             return
         }
         val draft = Draft(mode, host)
@@ -290,14 +313,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     TestMode.SPEED -> RunPhase.SPEED
                     else -> RunPhase.NETWORK
                 },
-                status = "Запуск…",
+                status = tr("Запуск…", "Starting…"),
             )
         }
         job?.cancel()
         job = viewModelScope.launch {
             val lock = wakeLock()
             var held = false
-            ProbeService.start(getApplication(), "Идёт проверка: ${mode.title}")
+            ProbeService.start(getApplication(), tr("Идёт проверка: ${mode.title}", "Checking: ${mode.title}"))
             try {
                 lock.acquire(90 * 60 * 1000L)
                 held = true
@@ -307,7 +330,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 publish(draft, stopped = true)
                 throw cancelled
             } catch (error: Exception) {
-                draft.error = error.message ?: "Неизвестная ошибка"
+                draft.error = error.message ?: tr("Неизвестная ошибка", "Unknown error")
                 publish(draft, stopped = false)
             } finally {
                 if (held && lock.isHeld) lock.release()
@@ -322,11 +345,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         draft.cycles = settings.cycles
         draft.maxHops = settings.maxHops
         draft.timeoutSec = settings.timeoutSec
-        _state.update { it.copy(phase = RunPhase.NETWORK, status = "Сеть…") }
+        _state.update { it.copy(phase = RunPhase.NETWORK, status = tr("Сеть…", "Network…")) }
         captureNetwork(draft)
         runWifiSurvey(draft)
         runLanScan(draft)
-        _state.update { it.copy(phase = RunPhase.EDGE, status = "DNS, веб и внешний адрес…", progress = null) }
+        _state.update { it.copy(phase = RunPhase.EDGE, status = tr("DNS, веб и внешний адрес…", "DNS, web and public address…"), progress = null) }
         val direct = directNetwork()
         coroutineScope {
             val edgeTask = async { NetChecks.edge(direct) }
@@ -349,14 +372,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             draft.isp = ispTask.await()
         }
         refreshInfo(draft)
-        _state.update { it.copy(phase = RunPhase.EDGE, status = "IPv6 и MTU…", progress = null) }
+        _state.update { it.copy(phase = RunPhase.EDGE, status = tr("IPv6 и MTU…", "IPv6 and MTU…"), progress = null) }
         draft.ipv6 = PathChecks.ipv6(ping, draft.network?.hasIpv6 == true)
         draft.mtu = offVpn { bind -> PathChecks.mtu(ping, bind) }
         refreshInfo(draft)
 
         val gateway = draft.network?.gateway
         if (gateway != null) {
-            _state.update { it.copy(phase = RunPhase.GATEWAY, progress = 0f, status = "Пинг шлюза $gateway") }
+            _state.update { it.copy(phase = RunPhase.GATEWAY, progress = 0f, status = tr("Пинг шлюза $gateway", "Gateway ping $gateway")) }
             try {
                 draft.gatewayPing = offVpn { bind -> ping.pingMany(gateway, count = settings.pingCount, timeoutSec = settings.timeoutSec, payloadBytes = settings.pingSize, bind = bind, intervalSec = settings.intervalTenths / 10.0) { summary ->
                     draft.gatewayPing = summary
@@ -366,25 +389,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             gatewayPing = summary,
                             phase = RunPhase.GATEWAY,
                             progress = (summary.transmitted.toFloat() / settings.pingCount.coerceAtLeast(1)).coerceIn(0f, 1f),
-                            status = "Пинг шлюза: ${summary.received} из ${summary.transmitted}",
+                            status = tr("Пинг шлюза: ${summary.received} из ${summary.transmitted}", "Gateway ping: ${summary.received} of ${summary.transmitted}"),
                         )
                     }
                 } }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                draft.remarks += "Шлюз не пингуется: ${error.message ?: "ошибка"}"
+                draft.remarks += tr("Шлюз не пингуется: ${error.message ?: "ошибка"}", "Gateway does not answer ping: ${error.message ?: "error"}")
             }
         }
         refreshInfo(draft)
-        _state.update { it.copy(phase = RunPhase.PING, progress = 0f, pingSummary = null, status = "Пинг ${draft.host}") }
+        _state.update { it.copy(phase = RunPhase.PING, progress = 0f, pingSummary = null, status = tr("Пинг ${draft.host}", "Ping ${draft.host}")) }
         try {
             draft.targetPing = pingTarget(draft, settings)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
             // Цель может не отвечать на ICMP. MTR и скорость всё равно нужны.
-            draft.remarks += "Пинг цели не выполнился: ${error.message ?: "ошибка"}"
+            draft.remarks += tr("Пинг цели не выполнился: ${error.message ?: "ошибка"}", "Target ping failed: ${error.message ?: "error"}")
         }
         noteLocalEcho(draft)
         refreshInfo(draft)
@@ -394,10 +417,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            pathError = error.message ?: "Ошибка трассировки"
+            pathError = error.message ?: tr("Ошибка трассировки", "Trace error")
         }
         if (draft.network?.metered == true) {
-            draft.remarks += "Замер скорости пропущен: подключение лимитное. Запустите «Скорость» отдельно, если трафик не жалко."
+            draft.remarks += tr("Замер скорости пропущен: подключение лимитное. Запустите «Скорость» отдельно, если трафик не жалко.", "Speed test skipped: the connection is metered. Run «Speed» separately if traffic is not a concern.")
             refreshInfo(draft)
         } else {
             runSpeed(draft)
@@ -414,7 +437,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     pingSummary = summary,
                     phase = RunPhase.PING,
                     progress = (summary.transmitted.toFloat() / settings.pingCount.coerceAtLeast(1)).coerceIn(0f, 1f),
-                    status = "Пинг цели: ${summary.received} из ${summary.transmitted}",
+                    status = tr("Пинг цели: ${summary.received} из ${summary.transmitted}", "Target ping: ${summary.received} of ${summary.transmitted}"),
                 )
             }
             }
@@ -425,7 +448,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val settings = _state.value
         draft.timeoutSec = settings.timeoutSec
         captureNetwork(draft)
-        _state.update { it.copy(phase = RunPhase.PING, progress = 0f, status = "Пинг ${draft.host}") }
+        _state.update { it.copy(phase = RunPhase.PING, progress = 0f, status = tr("Пинг ${draft.host}", "Ping ${draft.host}")) }
         draft.targetPing = offVpn { bind ->
             ping.pingMany(draft.host, settings.pingCount, settings.timeoutSec, settings.pingSize, bind = bind, intervalSec = settings.intervalTenths / 10.0) { summary ->
             draft.targetPing = summary
@@ -434,7 +457,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     pingSummary = summary,
                     phase = RunPhase.PING,
                     progress = (summary.transmitted.toFloat() / settings.pingCount.coerceAtLeast(1)).coerceIn(0f, 1f),
-                    status = "Пинг: ${summary.received} из ${summary.transmitted}",
+                    status = tr("Пинг: ${summary.received} из ${summary.transmitted}", "Ping: ${summary.received} of ${summary.transmitted}"),
                 )
             }
             }
@@ -444,13 +467,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun runWifiSurvey(draft: Draft) {
         if (draft.network == null) captureNetwork(draft)
-        _state.update { it.copy(phase = RunPhase.WIFI, progress = null, status = "Сканирование частот Wi‑Fi…") }
+        _state.update { it.copy(phase = RunPhase.WIFI, progress = null, status = tr("Сканирование частот Wi‑Fi…", "Scanning Wi‑Fi channels…")) }
         val survey = try {
             WifiSurveyor.collect(getApplication())
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            WifiSurvey.failed(error.message ?: "Не удалось просканировать Wi‑Fi")
+            WifiSurvey.failed(error.message ?: tr("Не удалось просканировать Wi‑Fi", "Could not scan Wi‑Fi"))
         }
         draft.wifi = survey
         _state.update { it.copy(wifi = survey) }
@@ -459,7 +482,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun runLanScan(draft: Draft) {
         if (draft.network == null) captureNetwork(draft)
-        _state.update { it.copy(phase = RunPhase.LAN, progress = 0f, status = "Поиск устройств в сети…") }
+        _state.update { it.copy(phase = RunPhase.LAN, progress = 0f, status = tr("Поиск устройств в сети…", "Looking for devices on the network…")) }
         val survey = try {
             LanScanner(ping).collect(getApplication()) { progress ->
                 draft.lan = progress
@@ -468,14 +491,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         lan = progress,
                         phase = RunPhase.LAN,
                         progress = progress.scanned.toFloat() / progress.planned.coerceAtLeast(1),
-                        status = "Устройства: ${progress.scanned} из ${progress.planned}, найдено ${progress.devices.size}",
+                        status = tr("Устройства: ${progress.scanned} из ${progress.planned}, найдено ${progress.devices.size}", "Devices: ${progress.scanned} of ${progress.planned}, found ${progress.devices.size}"),
                     )
                 }
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            LanSurvey.failed(error.message ?: "Не удалось найти устройства")
+            LanSurvey.failed(error.message ?: tr("Не удалось найти устройства", "Could not find devices"))
         }
         draft.lan = survey
         _state.update { it.copy(lan = survey, phase = RunPhase.LAN) }
@@ -484,7 +507,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun runSpeed(draft: Draft) {
         if (draft.network == null) captureNetwork(draft)
-        _state.update { it.copy(phase = RunPhase.SPEED, progress = null, status = "Замер скорости…") }
+        _state.update { it.copy(phase = RunPhase.SPEED, progress = null, status = tr("Замер скорости…", "Measuring speed…")) }
         val speed = SpeedTest.measure(directNetwork()) { status ->
             _state.update { it.copy(phase = RunPhase.SPEED, status = status, progress = null) }
         }
@@ -503,7 +526,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         draft.hostCache = settings.maxHosts
         draft.resolveNames = settings.resolveNames
         if (draft.network == null) captureNetwork(draft)
-        _state.update { it.copy(phase = RunPhase.MTR, status = "Калибровка задержки…", progress = 0f) }
+        _state.update { it.copy(phase = RunPhase.MTR, status = tr("Калибровка задержки…", "Calibrating latency…"), progress = 0f) }
         val hops = offVpn { bind -> mtr.run(
             host = draft.host,
             cycles = cycles,
@@ -525,12 +548,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     hops = progress.hops,
                     phase = RunPhase.MTR,
                     progress = fraction.coerceIn(0f, 1f),
-                    status = "MTR: цикл ${progress.cycle} из ${progress.cycles}, прыжок ${progress.ttl}",
+                    status = tr("MTR: цикл ${progress.cycle} из ${progress.cycles}, прыжок ${progress.ttl}", "MTR: cycle ${progress.cycle} of ${progress.cycles}, hop ${progress.ttl}"),
                 )
             }
         }
         }
-        _state.update { it.copy(status = "Определяю сети по прыжкам…") }
+        _state.update { it.copy(status = tr("Определяю сети по прыжкам…", "Looking up networks per hop…")) }
         val named = runCatching { NetChecks.withAsn(hops, directNetwork()) }.getOrDefault(hops)
         draft.hops = named
         draft.overheadMs = ping.overheadMs
@@ -556,87 +579,88 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun noteLocalEcho(draft: Draft) {
-        if (draft.remarks.any { it.startsWith("Ответ слишком быстрый") }) return
+        if (draft.localEchoNoted) return
         if (Hosts.isPrivate(draft.host)) return
         val pingFast = draft.targetPing?.avgMs?.let { it < 2.0 } == true
         val hop = draft.hops.singleOrNull()
         val hopFast = hop != null && hop.reachedTarget && (hop.avgMs ?: 99.0) < 2.0
         if (!pingFast && !hopFast) return
         val shown = draft.targetPing?.avgMs ?: hop?.avgMs
-        draft.remarks += "Ответ слишком быстрый: около ${TextFormat.ms(shown)} мс. До узла в интернете так не доходят, это ответ VPN или локальной службы."
+        draft.localEchoNoted = true
+        draft.remarks += tr("Ответ слишком быстрый: около ${TextFormat.ms(shown)} мс. До узла в интернете так не доходят, это ответ VPN или локальной службы.", "Reply too fast: about ${TextFormat.ms(shown)} ms. A host on the internet cannot answer that quickly, this is a VPN or a local service replying.")
     }
 
     private fun captureNetwork(draft: Draft) {
         val snapshot = NetworkInfo.collect(getApplication())
         draft.network = snapshot
         refreshInfo(draft)
-        _state.update { it.copy(status = "Сеть: ${snapshot.networkType}") }
+        _state.update { it.copy(status = tr("Сеть: ${snapshot.networkType}", "Network: ${snapshot.networkType}")) }
     }
 
     private fun refreshInfo(draft: Draft) {
         val lines = mutableListOf<String>()
         draft.network?.let { network ->
             val wifi = network.ssid?.let { " · $it" }.orEmpty()
-            lines += "Сеть: ${network.networkType}$wifi"
-            lines += "Шлюз: ${network.gateway ?: "не определён"}"
+            lines += tr("Сеть: ${network.networkType}$wifi", "Network: ${network.networkType}$wifi")
+            lines += tr("Шлюз: ${network.gateway ?: "не определён"}", "Gateway: ${network.gateway ?: "unknown"}")
             if (network.dnsServers.isNotEmpty()) {
-                lines += "DNS серверы: ${network.dnsServers.joinToString(", ")}"
+                lines += tr("DNS серверы: ${network.dnsServers.joinToString(", ")}", "DNS servers: ${network.dnsServers.joinToString(", ")}")
             }
         }
         draft.publicIp?.let { ip ->
             val extra = listOfNotNull(draft.location, draft.colo).joinToString(" · ")
-            lines += if (extra.isBlank()) "Внешний IP: $ip" else "Внешний IP: $ip ($extra)"
+            lines += if (extra.isBlank()) tr("Внешний IP: $ip", "Public IP: $ip") else tr("Внешний IP: $ip ($extra)", "Public IP: $ip ($extra)")
         }
-        draft.isp?.let { lines += "Провайдер: $it" }
+        draft.isp?.let { lines += tr("Провайдер: $it", "Provider: $it") }
         draft.network?.wifiRssi?.let { rssi ->
-            val link = draft.network?.wifiLinkMbps?.let { ", $it Мбит/с" }.orEmpty()
-            lines += "Сигнал Wi‑Fi: $rssi дБм$link"
+            val link = draft.network?.wifiLinkMbps?.let { tr(", $it Мбит/с", ", $it Mbps") }.orEmpty()
+            lines += tr("Сигнал Wi‑Fi: $rssi дБм$link", "Wi‑Fi signal: $rssi dBm$link")
         }
-        draft.network?.cellDbm?.let { lines += "Сигнал мобильной сети: $it дБм" }
+        draft.network?.cellDbm?.let { lines += tr("Сигнал мобильной сети: $it дБм", "Mobile signal: $it dBm") }
         draft.ipv6?.let { check ->
             lines += "IPv6: " + when {
-                !check.hasAddress -> "нет адреса"
-                check.ping != null -> "работает, потери ${TextFormat.pct(check.ping.lossPercent)}"
-                else -> check.error ?: "не отвечает"
+                !check.hasAddress -> tr("нет адреса", "no address")
+                check.ping != null -> tr("работает, потери ${TextFormat.pct(check.ping.lossPercent)}", "works, loss ${TextFormat.pct(check.ping.lossPercent)}")
+                else -> check.error ?: tr("не отвечает", "no reply")
             }
         }
         draft.mtu?.let { check ->
-            lines += "MTU пути: " + (check.pathMtu?.toString() ?: check.error ?: "—")
+            lines += tr("MTU пути: ", "Path MTU: ") + (check.pathMtu?.toString() ?: check.error ?: "—")
         }
         draft.dns.forEach { item ->
             lines += if (item.error != null) {
                 "DNS ${item.name}: ${item.error}"
             } else {
-                "DNS ${item.name}: ${item.elapsedMs} мс → ${item.addresses.firstOrNull() ?: "—"}"
+                tr("DNS ${item.name}: ${item.elapsedMs} мс → ${item.addresses.firstOrNull() ?: "—"}", "DNS ${item.name}: ${item.elapsedMs} ms → ${item.addresses.firstOrNull() ?: "—"}")
             }
         }
         draft.http?.let { http ->
-            lines += if (http.error != null) "Веб: ${http.error}" else "Веб: код ${http.code} за ${http.elapsedMs} мс"
+            lines += if (http.error != null) tr("Веб: ${http.error}", "Web: ${http.error}") else tr("Веб: код ${http.code} за ${http.elapsedMs} мс", "Web: code ${http.code} in ${http.elapsedMs} ms")
         }
         draft.tcp?.let { tcp ->
-            lines += if (tcp.error == null) "TCP 443: ${tcp.elapsedMs} мс" else "TCP 443: ${tcp.error}"
+            lines += if (tcp.error == null) tr("TCP 443: ${tcp.elapsedMs} мс", "TCP 443: ${tcp.elapsedMs} ms") else "TCP 443: ${tcp.error}"
         }
         draft.gatewayPing?.let { summary ->
-            lines += "Шлюз ${summary.target}: потери ${TextFormat.pct(summary.lossPercent)}, средняя ${TextFormat.msUnit(summary.avgMs)}"
+            lines += tr("Шлюз ${summary.target}: потери ${TextFormat.pct(summary.lossPercent)}, средняя ${TextFormat.msUnit(summary.avgMs)}", "Gateway ${summary.target}: loss ${TextFormat.pct(summary.lossPercent)}, average ${TextFormat.msUnit(summary.avgMs)}")
         }
         draft.speed?.let { speed ->
-            lines += "Скорость: ↓ ${TextFormat.mbps(speed.downloadMbps)} · ↑ ${TextFormat.mbps(speed.uploadMbps)}"
-            lines += "Пинг при замере, мс: ${TextFormat.latencyMs(speed.pingMs)} · ↓ ${TextFormat.latencyMs(speed.downloadLatencyMs)} · ↑ ${TextFormat.latencyMs(speed.uploadLatencyMs)}"
+            lines += tr("Скорость: ↓ ${TextFormat.mbps(speed.downloadMbps)} · ↑ ${TextFormat.mbps(speed.uploadMbps)}", "Speed: ↓ ${TextFormat.mbps(speed.downloadMbps)} · ↑ ${TextFormat.mbps(speed.uploadMbps)}")
+            lines += tr("Пинг при замере, мс: ${TextFormat.latencyMs(speed.pingMs)} · ↓ ${TextFormat.latencyMs(speed.downloadLatencyMs)} · ↑ ${TextFormat.latencyMs(speed.uploadLatencyMs)}", "Ping during test, ms: ${TextFormat.latencyMs(speed.pingMs)} · ↓ ${TextFormat.latencyMs(speed.downloadLatencyMs)} · ↑ ${TextFormat.latencyMs(speed.uploadLatencyMs)}")
         }
         draft.lan?.let { survey ->
             if (survey.error != null) {
-                lines += "Устройства: ${survey.error}"
+                lines += tr("Устройства: ${survey.error}", "Devices: ${survey.error}")
             } else {
-                lines += "Устройства в сети: ${survey.devices.size}"
+                lines += tr("Устройства в сети: ${survey.devices.size}", "Devices on the network: ${survey.devices.size}")
             }
         }
         draft.wifi?.let { survey ->
             lines += survey.routerLine()
             if (survey.error == null) {
                 val busy = survey.channels.filter { it.level == ChannelLevel.BUSY }
-                val free = survey.channels.filter { it.band == "2.4 ГГц" && it.level == ChannelLevel.FREE }
-                lines += "Нагружены: ${busy.joinToString { "канал ${it.channel} (${it.band})" }.ifBlank { "нет" }}"
-                lines += "Свободны 2.4 ГГц: ${free.joinToString { it.channel.toString() }.ifBlank { "нет" }}"
+                val free = survey.channels.filter { it.frequencyMhz < 3000 && it.level == ChannelLevel.FREE }
+                lines += tr("Нагружены: ${busy.joinToString { "канал ${it.channel} (${it.band})" }.ifBlank { "нет" }}", "Busy: ${busy.joinToString { "channel ${it.channel} (${it.band})" }.ifBlank { "none" }}")
+                lines += tr("Свободны 2.4 ГГц: ${free.joinToString { it.channel.toString() }.ifBlank { "нет" }}", "Free 2.4 GHz: ${free.joinToString { it.channel.toString() }.ifBlank { "none" }}")
             }
         }
         lines += draft.remarks
@@ -669,9 +693,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 progress = 1f,
                 phase = RunPhase.IDLE,
                 status = when {
-                    stopped -> "Остановлено. Частичный отчёт можно отправить."
-                    result.error != null -> "Проверка закончилась с ошибкой. Отчёт всё равно можно отправить."
-                    else -> "Готово. Отправьте отчёт администратору."
+                    stopped -> tr("Остановлено. Частичный отчёт можно отправить.", "Stopped. The partial report can be sent.")
+                    result.error != null -> tr("Проверка закончилась с ошибкой. Отчёт всё равно можно отправить.", "The check ended with an error. The report can still be sent.")
+                    else -> tr("Готово. Отправьте отчёт администратору.", "Done. Send the report to your administrator.")
                 },
             )
         }
@@ -711,6 +735,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         @Volatile var wifi: WifiSurvey? = null
         @Volatile var lan: LanSurvey? = null
         var isp: String? = null
+        var localEchoNoted = false
         var ipv6: Ipv6Check? = null
         var mtu: MtuCheck? = null
 

@@ -20,13 +20,13 @@ import kotlin.coroutines.coroutineContext
 object SpeedTest {
     suspend fun measure(network: Network? = null, onStatus: (String) -> Unit): SpeedResult = withContext(Dispatchers.IO) {
         val ping = PingClient()
-        onStatus("Пинг…")
+        onStatus(tr("Пинг…", "Ping…"))
         val idle = mutableListOf<Double>()
         repeat(4) {
             coroutineContext.ensureActive()
             ping.oneRtt(LATENCY_HOST)?.let { idle += it }
         }
-        onStatus("Замер загрузки…")
+        onStatus(tr("Замер загрузки…", "Measuring download…"))
         val downloadLatency = mutableListOf<Double>()
         val download = coroutineScope {
             val samples = launch { collectLatency(ping, downloadLatency) }
@@ -37,7 +37,7 @@ object SpeedTest {
                 samples.join()
             }
         }
-        onStatus("Замер отдачи…")
+        onStatus(tr("Замер отдачи…", "Measuring upload…"))
         val uploadLatency = mutableListOf<Double>()
         val upload = coroutineScope {
             val samples = launch { collectLatency(ping, uploadLatency) }
@@ -92,21 +92,21 @@ object SpeedTest {
      * качают параллельно. Если Cloudflare недоступен, пробуем один поток с OVH.
      */
     private suspend fun transferDownload(network: Network?, onStatus: (String) -> Unit): Sample {
-        val primary = parallel(DOWNLOAD_STREAMS, DOWNLOAD_LIMIT_MS, DOWNLOAD_CAP_BYTES, "Загрузка", onStatus) { total, deadline ->
+        val primary = parallel(DOWNLOAD_STREAMS, DOWNLOAD_LIMIT_MS, DOWNLOAD_CAP_BYTES, tr("Загрузка", "Download"), onStatus) { total, deadline ->
             pumpDown("https://speed.cloudflare.com/__down?bytes=25000000&r=${System.nanoTime()}", network, total, deadline)
         }
         if (primary.mbps != null) return primary
         return try {
-            readFor(FALLBACK_DOWNLOAD_URL, network, DOWNLOAD_LIMIT_MS, onStatus, "Загрузка")
+            readFor(FALLBACK_DOWNLOAD_URL, network, DOWNLOAD_LIMIT_MS, onStatus, tr("Загрузка", "Download"))
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            Sample(null, 0L, 0L, primary.error ?: error.message ?: "не удалось скачать проверочный файл")
+            Sample(null, 0L, 0L, primary.error ?: error.message ?: tr("не удалось скачать проверочный файл", "could not download the test file"))
         }
     }
 
     private suspend fun transferUpload(network: Network?, onStatus: (String) -> Unit): Sample {
-        return parallel(UPLOAD_STREAMS, UPLOAD_LIMIT_MS, UPLOAD_CAP_BYTES, "Отдача", onStatus) { total, deadline ->
+        return parallel(UPLOAD_STREAMS, UPLOAD_LIMIT_MS, UPLOAD_CAP_BYTES, tr("Отдача", "Upload"), onStatus) { total, deadline ->
             pumpUp(UPLOAD_URL, network, total, deadline)
         }
     }
@@ -136,7 +136,7 @@ object SpeedTest {
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
-                    errors += error.message ?: "ошибка соединения"
+                    errors += error.message ?: tr("ошибка соединения", "connection error")
                 }
             }
         }
@@ -148,7 +148,7 @@ object SpeedTest {
         val ms = elapsedMs(started).coerceAtLeast(1)
         val bytes = total.get()
         if (bytes < 32 * 1024) {
-            Sample(null, bytes, ms, errors.firstOrNull() ?: "слишком мало данных")
+            Sample(null, bytes, ms, errors.firstOrNull() ?: tr("слишком мало данных", "too little data"))
         } else {
             Sample(mbps(bytes, ms), bytes, ms, null)
         }
@@ -162,7 +162,7 @@ object SpeedTest {
         val connection = open(url, network, "GET")
         try {
             val code = connection.responseCode
-            if (code !in 200..299) throw IOException("сервер ответил $code")
+            if (code !in 200..299) throw IOException(tr("сервер ответил $code", "server replied $code"))
             val buffer = ByteArray(32 * 1024)
             connection.inputStream.use { input ->
                 while (!deadline.reached(total)) {
@@ -192,7 +192,7 @@ object SpeedTest {
                 }
             }
             val code = connection.responseCode
-            if (code !in 200..299) throw IOException("сервер ответил $code")
+            if (code !in 200..299) throw IOException(tr("сервер ответил $code", "server replied $code"))
             runCatching { connection.inputStream.use { it.readBytes() } }
         } finally {
             connection.disconnect()
@@ -210,7 +210,7 @@ object SpeedTest {
         try {
             val code = connection.responseCode
             if (code !in 200..299) {
-                throw IOException("сервер ответил $code")
+                throw IOException(tr("сервер ответил $code", "server replied $code"))
             }
             val buffer = ByteArray(16 * 1024)
             var bytes = 0L
@@ -229,7 +229,7 @@ object SpeedTest {
                 }
             }
             val ms = elapsedMs(started).coerceAtLeast(1)
-            if (bytes < 32 * 1024) throw IOException("слишком мало данных")
+            if (bytes < 32 * 1024) throw IOException(tr("слишком мало данных", "too little data"))
             return Sample(mbps(bytes, ms), bytes, ms, null)
         } finally {
             connection.disconnect()

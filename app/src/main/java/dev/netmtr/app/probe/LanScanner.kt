@@ -27,17 +27,17 @@ class LanScanner(private val ping: PingClient) {
         val endpoint = endpoint(context)
             ?: return LanSurvey.failed(
                 if (vpnWithoutLan(context)) {
-                    "Сейчас активен VPN. Поиск идёт по Wi‑Fi, а не по туннелю."
+                    tr("Сейчас активен VPN. Поиск идёт по Wi‑Fi, а не по туннелю.", "A VPN is active. The search runs over Wi‑Fi, not through the tunnel.")
                 } else {
-                    "Нет локального IPv4. Поиск устройств работает в Wi‑Fi и Ethernet."
+                    tr("Нет локального IPv4. Поиск устройств работает в Wi‑Fi и Ethernet.", "No local IPv4. Device search works on Wi‑Fi and Ethernet.")
                 },
             )
         val targets = LanPlan.targets(endpoint.address, endpoint.prefix)
         if (targets.isEmpty()) {
-            return LanSurvey.failed("Локальная сеть слишком мала для поиска устройств.")
+            return LanSurvey.failed(tr("Локальная сеть слишком мала для поиска устройств.", "The local network is too small to search for devices."))
         }
         val note = if (LanPlan.narrowedTo24(endpoint.prefix)) {
-            "Сеть шире /24, проверен только ваш сегмент из 254 адресов."
+            tr("Сеть шире /24, проверен только ваш сегмент из 254 адресов.", "The network is wider than /24, only your segment of 254 addresses was checked.")
         } else {
             null
         }
@@ -119,9 +119,9 @@ class LanScanner(private val ping: PingClient) {
         named.forEach { found[it.address] = it }
         val base = snapshot()
         val extra = when {
-            kept.hidProxy -> "Почти каждый адрес ответил сразу и без своего MAC. Это ответ роутера или VPN, такие строки скрыты."
-            dropped > 2 -> "Одинаковый MAC у многих адресов — это ответ роутера, а не отдельные устройства."
-            named.isNotEmpty() && named.all { it.mac == null } -> "Android не показал MAC-адреса."
+            kept.hidProxy -> tr("Почти каждый адрес ответил сразу и без своего MAC. Это ответ роутера или VPN, такие строки скрыты.", "Almost every address answered instantly and without its own MAC. That is the router or VPN replying, such rows are hidden.")
+            dropped > 2 -> tr("Одинаковый MAC у многих адресов — это ответ роутера, а не отдельные устройства.", "The same MAC on many addresses is the router replying, not separate devices.")
+            named.isNotEmpty() && named.all { it.mac == null } -> tr("Android не показал MAC-адреса.", "Android did not show MAC addresses.")
             else -> null
         }
         val combined = listOfNotNull(base.note, extra).joinToString(" ").ifBlank { null }

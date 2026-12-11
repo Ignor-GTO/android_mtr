@@ -35,7 +35,7 @@ class HistoryStore(private val context: Context) {
         File(dir, REPORT).writeText(ReportText.build(result))
         File(dir, CAPTION).writeText(TelegramReport.build(result))
         File(dir, PDF).outputStream().use { PdfReport.write(result, it) }
-        val verdict = Conclusions.build(result).firstOrNull { !it.startsWith("Проверка остановлена") }.orEmpty()
+        val verdict = Conclusions.build(result).drop(if (result.stopped) 1 else 0).firstOrNull().orEmpty()
         val meta = Properties().apply {
             setProperty("title", result.mode.title)
             setProperty("host", result.host)

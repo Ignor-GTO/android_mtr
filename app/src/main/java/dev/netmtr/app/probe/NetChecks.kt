@@ -26,7 +26,7 @@ object NetChecks {
             val elapsed = (System.nanoTime() - started) / 1_000_000
             DnsResult(name, elapsed, addresses, null)
         } catch (error: Exception) {
-            DnsResult(name, null, emptyList(), error.message ?: "ошибка DNS")
+            DnsResult(name, null, emptyList(), error.message ?: tr("ошибка DNS", "DNS error"))
         }
     }
 
@@ -45,12 +45,12 @@ object NetChecks {
             val elapsed = (System.nanoTime() - started) / 1_000_000
             // Быстрый отказ (<5 мс) значит, что запрос до сервера не дошёл: нет сети или DNS.
             if (elapsed < 5) {
-                DnsResult(UNCACHED_LABEL, null, emptyList(), "DNS-сервер не ответил")
+                DnsResult(UNCACHED_LABEL, null, emptyList(), tr("DNS-сервер не ответил", "DNS server did not answer"))
             } else {
                 DnsResult(UNCACHED_LABEL, elapsed, emptyList(), null)
             }
         } catch (error: Exception) {
-            DnsResult(UNCACHED_LABEL, null, emptyList(), error.message ?: "ошибка DNS")
+            DnsResult(UNCACHED_LABEL, null, emptyList(), error.message ?: tr("ошибка DNS", "DNS error"))
         }
     }
 
@@ -104,7 +104,7 @@ object NetChecks {
             val elapsed = (System.nanoTime() - started) / 1_000_000
             HttpResult(GENERATE_204, code, elapsed, null)
         } catch (error: Exception) {
-            HttpResult(GENERATE_204, null, null, error.message ?: "нет ответа")
+            HttpResult(GENERATE_204, null, null, error.message ?: tr("нет ответа", "no reply"))
         } finally {
             connection.disconnect()
         }
@@ -119,7 +119,7 @@ object NetChecks {
             val elapsed = (System.nanoTime() - started) / 1_000_000
             TcpResult(host, port, elapsed, null)
         } catch (error: Exception) {
-            TcpResult(host, port, null, error.message ?: "соединение не открылось")
+            TcpResult(host, port, null, error.message ?: tr("соединение не открылось", "connection did not open"))
         }
     }
 
@@ -167,5 +167,5 @@ object NetChecks {
 
     private const val GENERATE_204 = "https://www.google.com/generate_204"
     private const val MAX_ASN_LOOKUPS = 30
-    const val UNCACHED_LABEL = "случайное имя (без кэша)"
+    val UNCACHED_LABEL: String get() = tr("случайное имя (без кэша)", "random name (uncached)")
 }

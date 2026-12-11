@@ -232,7 +232,7 @@ fun LoadedLatencyChart(idle: Double?, down: Double?, up: Double?) {
                     }
                 }
                 Text(
-                    value?.let { "${TextFormat.latencyMs(it)} ${tr("мс", "ms")}" } ?: "—",
+                    value?.let { tr("${TextFormat.latencyMs(it)} ${tr("мс", "ms")}", "${TextFormat.latencyMs(it)} ${tr("мс", "ms")}") } ?: "—",
                     color = Color.White,
                     style = MaterialTheme.typography.labelMedium,
                 )
@@ -244,7 +244,7 @@ fun LoadedLatencyChart(idle: Double?, down: Double?, up: Double?) {
 /** Каналы 2.4 ГГц столбиками: высота — число соседних сетей, наш канал обведён. */
 @Composable
 fun ChannelChart(channels: List<ChannelLoad>) {
-    val band = channels.filter { it.band == "2.4 ГГц" }
+    val band = channels.filter { it.frequencyMhz < 3000 }
     if (band.isEmpty()) return
     val measurer = rememberTextMeasurer()
     val label = MaterialTheme.colorScheme.onSurfaceVariant

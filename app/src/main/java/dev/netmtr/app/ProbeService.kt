@@ -1,5 +1,6 @@
 package dev.netmtr.app
 
+import dev.netmtr.app.probe.tr
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -22,7 +23,7 @@ class ProbeService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val title = intent?.getStringExtra(EXTRA_TITLE) ?: "Идёт проверка сети"
+        val title = intent?.getStringExtra(EXTRA_TITLE) ?: tr("Идёт проверка сети", "Network check running")
         ensureChannel()
         val open = PendingIntent.getActivity(
             this,
@@ -33,7 +34,7 @@ class ProbeService : Service() {
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_notify_sync)
             .setContentTitle(title)
-            .setContentText("Spectr IT NetMTR-2. Отчёт будет готов в приложении.")
+            .setContentText(tr("Spectr IT NetMTR-2. Отчёт будет готов в приложении.", "Spectr IT NetMTR-2. The report will be ready in the app."))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(open)
@@ -49,7 +50,7 @@ class ProbeService : Service() {
         val manager = getSystemService(NotificationManager::class.java) ?: return
         if (manager.getNotificationChannel(CHANNEL_ID) != null) return
         manager.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "Проверка сети", NotificationManager.IMPORTANCE_LOW),
+            NotificationChannel(CHANNEL_ID, tr("Проверка сети", "Network check"), NotificationManager.IMPORTANCE_LOW),
         )
     }
 

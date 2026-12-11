@@ -80,7 +80,7 @@ class PingClient(
         numeric: Boolean,
         bind: String?,
     ): Probe {
-        var last = Probe.Failure("ping не выполнился", usage = false)
+        var last = Probe.Failure(tr("ping не выполнился", "ping did not run"), usage = false)
         val attempts = commands(host, count = 1, timeoutSec = timeoutSec, ttl = ttl, payloadBytes = payloadBytes, numeric = numeric, source = bind)
         for ((index, command) in attempts.withIndex()) {
             coroutineContext.ensureActive()
@@ -178,7 +178,7 @@ class PingClient(
         intervalSec: Double,
         onUpdate: (PingSummary) -> Unit,
     ): PingSummary {
-        var lastError = "ping не выполнился"
+        var lastError = tr("ping не выполнился", "ping did not run")
         val attempts = commands(
             host,
             count = count,
@@ -227,7 +227,7 @@ class PingClient(
             null -> Unit
         }
         if (PingParser.isUsageError(output.text)) {
-            return Probe.Failure(PingParser.fatalMessage(output.text) ?: "Утилита ping не приняла аргумент", usage = true)
+            return Probe.Failure(PingParser.fatalMessage(output.text) ?: tr("Утилита ping не приняла аргумент", "The ping utility rejected an argument"), usage = true)
         }
         val fatal = PingParser.fatalMessage(output.text)
         if (fatal != null) return Probe.Failure(fatal, usage = false)

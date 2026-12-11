@@ -19,14 +19,14 @@ object NetworkInfo {
 
         val vpn = caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
         val base = when {
-            caps == null -> "Нет активной сети"
+            caps == null -> tr("Нет активной сети", "No active network")
             caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi‑Fi"
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Мобильная сеть"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> tr("Мобильная сеть", "Mobile network")
             caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
             vpn -> "VPN"
-            else -> "Другая сеть"
+            else -> tr("Другая сеть", "Other network")
         }
-        val type = if (vpn && base != "VPN" && base != "Нет активной сети") "$base через VPN" else base
+        val type = if (vpn && base != "VPN") tr("$base через VPN", "$base via VPN") else base
 
         // При VPN активная сеть — это туннель, у которого обычно нет своего шлюза.
         // Шлюз и DNS берём у физической сети: через неё идут пинг, MTR и проверки.

@@ -100,7 +100,7 @@ class MtrEngine(private val ping: PingClient) {
             if (!deferred.isCompleted) deferred.cancel()
             val probe = runCatching { deferred.await() }.getOrElse { error ->
                 if (error is CancellationException) throw error
-                Probe.Failure(error.message ?: "ошибка пинга", usage = false)
+                Probe.Failure(error.message ?: tr("ошибка пинга", "ping error"), usage = false)
             }
             ttl to probe
         }

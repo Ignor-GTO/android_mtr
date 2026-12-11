@@ -9,10 +9,13 @@ data class VisibleAp(
     val centerMhz: Int,
 )
 
-enum class ChannelLevel(val label: String) {
-    FREE("свободна"),
-    LIGHT("слабо"),
-    BUSY("нагружена"),
+enum class ChannelLevel(private val ru: String, private val en: String) {
+    FREE("свободна", "free"),
+    LIGHT("слабо", "light"),
+    BUSY("нагружена", "busy"),
+    ;
+
+    val label: String get() = tr(ru, en)
 }
 
 data class ChannelLoad(
@@ -39,9 +42,9 @@ data class WifiSurvey(
 ) {
     fun routerLine(): String {
         error?.let { return it }
-        val frequency = connectedFrequencyMhz ?: return "Телефон не подключён к Wi‑Fi."
-        val name = connectedSsid ?: "скрытая сеть"
-        return "Наш роутер: $name, $frequency МГц, канал $connectedChannel, $connectedBand"
+        val frequency = connectedFrequencyMhz ?: return tr("Телефон не подключён к Wi‑Fi.", "The phone is not connected to Wi‑Fi.")
+        val name = connectedSsid ?: tr("скрытая сеть", "hidden network")
+        return tr("Наш роутер: $name, $frequency МГц, канал $connectedChannel, $connectedBand", "Our router: $name, $frequency MHz, channel $connectedChannel, $connectedBand")
     }
 
     companion object {
@@ -71,9 +74,9 @@ object WifiAnalyzer {
 
     fun band(frequencyMhz: Int): String = when {
         frequencyMhz <= 0 -> "—"
-        frequencyMhz < 3000 -> "2.4 ГГц"
-        frequencyMhz < 5925 -> "5 ГГц"
-        else -> "6 ГГц"
+        frequencyMhz < 3000 -> tr("2.4 ГГц", "2.4 GHz")
+        frequencyMhz < 5925 -> tr("5 ГГц", "5 GHz")
+        else -> tr("6 ГГц", "6 GHz")
     }
 
     fun analyze(

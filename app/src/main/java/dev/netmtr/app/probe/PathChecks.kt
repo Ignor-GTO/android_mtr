@@ -14,8 +14,8 @@ object PathChecks {
      */
     suspend fun mtu(ping: PingClient, bind: String?, host: String = MTU_TARGET): MtuCheck {
         val small = ping.dfEcho(host, 56, source = bind)
-            ?: return MtuCheck(host, null, "ping на этом устройстве не умеет запрещать фрагментацию")
-        if (!small) return MtuCheck(host, null, "узел $host не ответил даже на маленький пакет")
+            ?: return MtuCheck(host, null, tr("ping на этом устройстве не умеет запрещать фрагментацию", "ping on this device cannot disable fragmentation"))
+        if (!small) return MtuCheck(host, null, tr("узел $host не ответил даже на маленький пакет", "host $host did not answer even a small packet"))
         if (ping.dfEcho(host, MAX_PAYLOAD, source = bind) == true) return MtuCheck(host, MAX_PAYLOAD, null)
         var good = 56
         var bad = MAX_PAYLOAD
@@ -35,7 +35,7 @@ object PathChecks {
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            Ipv6Check(hasAddress = true, ping = null, error = error.message ?: "IPv6 не отвечает")
+            Ipv6Check(hasAddress = true, ping = null, error = error.message ?: tr("IPv6 не отвечает", "IPv6 does not answer"))
         }
     }
 }

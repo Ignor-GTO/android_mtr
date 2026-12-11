@@ -8,13 +8,13 @@ object TextFormat {
     }
 
     fun msUnit(value: Double?): String {
-        return if (value == null) "—" else "${ms(value)} мс"
+        return if (value == null) "—" else tr("${ms(value)} мс", "${ms(value)} ms")
     }
 
     fun pct(value: Double): String = String.format(Locale.US, "%.1f%%", value)
 
     fun mbps(value: Double?): String {
-        return if (value == null) "—" else String.format(Locale.US, "%.1f Мбит/с", value)
+        return if (value == null) "—" else String.format(Locale.US, tr("%.1f Мбит/с", "%.1f Mbps"), value)
     }
 
     fun mbpsNumber(value: Double?): String {
@@ -26,34 +26,34 @@ object TextFormat {
     }
 
     fun megabytes(bytes: Long): String {
-        return String.format(Locale.US, "%.1f МБ", bytes / 1_000_000.0)
+        return String.format(Locale.US, tr("%.1f МБ", "%.1f MB"), bytes / 1_000_000.0)
     }
 
     fun seconds(ms: Long): String {
-        return String.format(Locale.US, "%.1f с", ms / 1000.0)
+        return String.format(Locale.US, tr("%.1f с", "%.1f s"), ms / 1000.0)
     }
 
     fun kbps(value: Int?): String? {
         if (value == null || value <= 0) return null
         return if (value >= 1000) {
-            String.format(Locale.US, "%.0f Мбит/с", value / 1000.0)
+            String.format(Locale.US, tr("%.0f Мбит/с", "%.0f Mbps"), value / 1000.0)
         } else {
-            "$value Кбит/с"
+            tr("$value Кбит/с", "$value kbps")
         }
     }
 
     fun hopHeader(): String {
         return "Hop " +
-            "Узел".padEnd(40) +
-            "Потери".padStart(8) +
-            "Отпр".padStart(6) +
-            "Прин".padStart(6) +
-            "Лучш".padStart(8) +
-            "Сред".padStart(8) +
-            "Худш".padStart(8) +
-            "Посл".padStart(8) +
+            tr("Узел", "Host").padEnd(40) +
+            tr("Потери", "Loss").padStart(8) +
+            tr("Отпр", "Sent").padStart(6) +
+            tr("Прин", "Recv").padStart(6) +
+            tr("Лучш", "Best").padStart(8) +
+            tr("Сред", "Avg").padStart(8) +
+            tr("Худш", "Worst").padStart(8) +
+            tr("Посл", "Last").padStart(8) +
             "StDev".padStart(8) +
-            "Джит".padStart(8)
+            tr("Джит", "Jit").padStart(8)
     }
 
     fun hopLine(row: HopRow): String {

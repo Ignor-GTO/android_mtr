@@ -1,5 +1,6 @@
 package dev.netmtr.app.ui
 
+import dev.netmtr.app.probe.tr
 import android.content.ClipData
 import android.content.ComponentName
 import android.content.Context
@@ -42,7 +43,7 @@ fun shareReport(context: Context, plain: String, telegramText: String, subject: 
     }
     val targets = resolveSendTargets(context, probe)
     if (targets.isEmpty()) {
-        context.startActivity(Intent.createChooser(probe, "Отправить отчёт администратору"))
+        context.startActivity(Intent.createChooser(probe, tr("Отправить отчёт администратору", "Send the report to the administrator")))
         return
     }
     val intents = targets.map { info ->
@@ -59,7 +60,7 @@ fun shareReport(context: Context, plain: String, telegramText: String, subject: 
             clipData = ClipData.newRawUri("report", pdf)
         }
     }
-    val chooser = Intent.createChooser(intents.first(), "Отправить отчёт администратору").apply {
+    val chooser = Intent.createChooser(intents.first(), tr("Отправить отчёт администратору", "Send the report to the administrator")).apply {
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         clipData = ClipData.newRawUri("report", pdf)
     }

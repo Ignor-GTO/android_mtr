@@ -6,7 +6,7 @@ package dev.netmtr.app.probe
  * Цифры проверки (потери, задержки, скорость) остаются без изменений.
  */
 object Redact {
-    const val HIDDEN = "скрыто"
+    val HIDDEN: String get() = tr("скрыто", "hidden")
 
     fun apply(result: TestResult): TestResult {
         return result.copy(

@@ -2,14 +2,17 @@ package dev.netmtr.app.probe
 
 import java.time.ZonedDateTime
 
-enum class TestMode(val title: String) {
-    FULL("Полная проверка"),
-    MTR("MTR"),
-    TRACE("Трассировка"),
-    PING("Пинг"),
-    SPEED("Скорость"),
-    WIFI("Частоты Wi‑Fi"),
-    LAN("Устройства в сети"),
+enum class TestMode(private val ru: String, private val en: String) {
+    FULL("Полная проверка", "Full check"),
+    MTR("MTR", "MTR"),
+    TRACE("Трассировка", "Traceroute"),
+    PING("Пинг", "Ping"),
+    SPEED("Скорость", "Speed"),
+    WIFI("Частоты Wi‑Fi", "Wi‑Fi channels"),
+    LAN("Устройства в сети", "Network devices"),
+    ;
+
+    val title: String get() = tr(ru, en)
 }
 
 class ProbeException(message: String) : Exception(message)

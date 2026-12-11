@@ -36,7 +36,7 @@ fun HistoryList(entries: List<HistoryEntry>, onOpen: (String) -> Unit, onClear: 
         eyebrow = tr("История", "History"),
         title = tr("Прошлые проверки", "Past checks"),
         detail = tr(
-            "Хранятся только на этом телефоне, последние 50. Удобно сравнить «до» и «после».",
+            tr("Хранятся только на этом телефоне, последние 50. Удобно сравнить «до» и «после».", "Stored only on this phone, the last 50. Handy for comparing «before» and «after»."),
             "Stored on this phone only, the last 50. Handy to compare before and after.",
         ),
     )
