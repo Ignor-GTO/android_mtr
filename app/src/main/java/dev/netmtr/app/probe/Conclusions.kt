@@ -1,7 +1,14 @@
 package dev.netmtr.app.probe
 
+enum class Verdict { OK, WARN, PROBLEM }
+
+data class Analysis(val notes: List<String>, val verdict: Verdict)
+
 object Conclusions {
-    fun build(result: TestResult): List<String> {
+    fun build(result: TestResult): List<String> = analyze(result).notes
+
+    /** Выводы и общая оценка: всё хорошо, есть замечания или есть проблема. */
+    fun analyze(result: TestResult): Analysis {
         val notes = mutableListOf<String>()
         // problem = нашли что-то, что стоит показать администратору.
         // От него зависит итоговая фраза «явных потерь не видно».
@@ -144,7 +151,12 @@ object Conclusions {
         if (notes.isEmpty()) {
             notes += "Данных для вывода мало. Повторите полную проверку."
         }
-        return notes.distinct()
+        val verdict = when {
+            problem || result.error != null -> Verdict.PROBLEM
+            result.stopped || notes.none { it.contains("явных потерь") } -> Verdict.WARN
+            else -> Verdict.OK
+        }
+        return Analysis(notes.distinct(), verdict)
     }
 
     private data class Jump(val fromHop: Int, val fromAddress: String, val toHop: Int, val toAddress: String, val deltaMs: Double)

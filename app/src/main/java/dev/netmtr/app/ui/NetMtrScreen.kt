@@ -671,6 +671,7 @@ private fun BriefReport(state: dev.netmtr.app.UiState) {
             )
         }
     }
+    state.verdict?.let { verdict -> VerdictBanner(verdict, state.conclusions.firstOrNull()) }
     if (state.conclusions.isNotEmpty()) {
         SectionCard("Выводы") {
             state.conclusions.forEach { note ->
@@ -751,6 +752,7 @@ private fun BriefWifi(survey: WifiSurvey) {
                     Metric("Нагружены", busy.toString(), modifier = Modifier.weight(1f))
                     Metric("Свободны 2.4", free.toString(), modifier = Modifier.weight(1f))
                 }
+                ChannelChart(survey.channels)
             }
         }
     }
@@ -915,7 +917,7 @@ private fun PingCard(summary: PingSummary, title: String = "Пинг") {
                 )
             }
             StatRow(summary)
-            LatencyBars(summary.samples, MaterialTheme.colorScheme.primary)
+            LatencyChart(summary.samples, lost = (summary.transmitted - summary.received).coerceAtLeast(0))
         }
     }
 }
@@ -925,6 +927,7 @@ private fun HopCard(hops: List<HopRow>) {
     AppCard {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text("Маршрут", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 4.dp))
+            RouteChart(hops)
             HopTable(hops)
         }
     }
@@ -1025,6 +1028,7 @@ private fun SpeedCard(speed: SpeedResult) {
                 LatencyMark("↓", TextFormat.latencyMs(speed.downloadLatencyMs), Color(0xFF2EC4B6))
                 LatencyMark("↑", TextFormat.latencyMs(speed.uploadLatencyMs), Color(0xFFB388FF))
             }
+            LoadedLatencyChart(speed.pingMs, speed.downloadLatencyMs, speed.uploadLatencyMs)
             val errors = listOfNotNull(speed.downloadError, speed.uploadError)
             if (errors.isNotEmpty()) {
                 Text(errors.joinToString("\n"), color = Color(0xFFFF8A80), style = MaterialTheme.typography.bodySmall)
@@ -1065,6 +1069,7 @@ private fun WifiCard(survey: WifiSurvey) {
             survey.note?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            ChannelChart(survey.channels)
             survey.channels.forEach { channel -> ChannelRow(channel) }
         }
     }
@@ -1168,28 +1173,6 @@ private fun Stat(label: String, value: String, modifier: Modifier = Modifier) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-@Composable
-private fun LatencyBars(samples: List<Double>, color: Color) {
-    if (samples.isEmpty()) return
-    val max = (samples.maxOrNull() ?: 1.0).coerceAtLeast(1.0)
-    Canvas(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(48.dp),
-    ) {
-        val gap = 2.dp.toPx()
-        val barWidth = ((size.width - gap * (samples.size - 1).coerceAtLeast(0)) / samples.size).coerceAtLeast(1f)
-        samples.forEachIndexed { index, sample ->
-            val barHeight = (sample / max * size.height).toFloat().coerceAtLeast(2f)
-            drawRect(
-                color = color,
-                topLeft = Offset(index * (barWidth + gap), size.height - barHeight),
-                size = Size(barWidth, barHeight),
             )
         }
     }

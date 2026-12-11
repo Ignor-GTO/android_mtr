@@ -87,6 +87,7 @@ data class UiState(
     val pingSummary: PingSummary? = null,
     val gatewayPing: PingSummary? = null,
     val conclusions: List<String> = emptyList(),
+    val verdict: dev.netmtr.app.probe.Verdict? = null,
     val speed: SpeedResult? = null,
     val wifi: WifiSurvey? = null,
     val lan: LanSurvey? = null,
@@ -219,6 +220,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 pingSummary = null,
                 gatewayPing = null,
                 conclusions = emptyList(),
+                verdict = null,
                 speed = null,
                 wifi = null,
                 lan = null,
@@ -645,6 +647,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val full = draft.toResult(stopped, BuildConfig.VERSION_NAME)
         // На экране показываем всё, а в отправляемый отчёт — по настройке приватности.
         val result = if (_state.value.hidePrivate) Redact.apply(full) else full
+        val analysis = Conclusions.analyze(full)
         lastResult = result
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { history.save(result) }
@@ -653,7 +656,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _state.update {
             it.copy(
                 report = ReportText.build(result),
-                conclusions = Conclusions.build(full),
+                conclusions = analysis.notes,
+                verdict = analysis.verdict,
                 gatewayPing = full.gatewayPing ?: it.gatewayPing,
                 hops = result.hops.ifEmpty { it.hops },
                 pingSummary = result.targetPing ?: it.pingSummary,

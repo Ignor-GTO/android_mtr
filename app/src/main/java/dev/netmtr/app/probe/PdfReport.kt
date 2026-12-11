@@ -29,17 +29,30 @@ object PdfReport {
         private var y = margin
         private var pageNumber = 0
 
-        private val title = paint(18f, bold = true, color = 0xFF0F6E62.toInt())
+        private val title = paint(18f, bold = true, color = 0xFF4F46E5.toInt())
         private val section = paint(13f, bold = true, color = 0xFF14211E.toInt())
         private val body = paint(10f, bold = false, color = 0xFF1C2824.toInt())
         private val small = paint(8.5f, bold = false, color = 0xFF1C2824.toInt())
-        private val header = paint(8.5f, bold = true, color = 0xFF06332C.toInt())
+        private val header = paint(8.5f, bold = true, color = 0xFF312E81.toInt())
         private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFFD5E4DE.toInt()
+            color = 0xFFE0E7FF.toInt()
             strokeWidth = 0.8f
         }
-        private val headerFill = Paint().apply { color = 0xFFE5F3EE.toInt() }
+        private val headerFill = Paint().apply { color = 0xFFEEF2FF.toInt() }
         private val footer = paint(7.5f, bold = false, color = 0xFF6B7C76.toInt())
+        private val chartPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF4F46E5.toInt()
+            style = Paint.Style.STROKE
+            strokeWidth = 1.4f
+        }
+        private val avgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF9333EA.toInt()
+            style = Paint.Style.STROKE
+            strokeWidth = 1f
+            pathEffect = android.graphics.DashPathEffect(floatArrayOf(4f, 3f), 0f)
+        }
+        private val trackPaint = Paint().apply { color = 0xFFE5E7EB.toInt() }
+        private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
         fun render(result: TestResult) {
             text("Spectr IT NetMTR-2 — ${result.mode.title}", title, 22f)
@@ -49,8 +62,10 @@ object PdfReport {
             text("Приложение: ${result.appVersion}", body, 14f)
             if (result.stopped) paragraph("Проверка остановлена вручную, отчёт частичный.")
             result.error?.let { paragraph("Ошибка: $it") }
+            val analysis = Conclusions.analyze(result)
+            verdictBox(analysis.verdict)
             heading("Выводы")
-            Conclusions.build(result).forEach { note -> paragraph("• $note") }
+            analysis.notes.forEach { note -> paragraph("• $note") }
             gap(8f)
             result.speed?.let { speed ->
                 heading("Скорость")
@@ -166,6 +181,11 @@ object PdfReport {
                         },
                     ),
                 )
+                result.targetPing?.takeIf { it.samples.size >= 2 }?.let { ping ->
+                    gap(6f)
+                    text("Задержка цели по порядку ответов, мс", small, 12f)
+                    latencyChart(ping.samples)
+                }
             }
             if (result.hops.isNotEmpty()) {
                 heading("MTR до ${result.host}")
@@ -177,6 +197,7 @@ object PdfReport {
                         "Интервал: ${String.format(java.util.Locale.US, "%.1f", result.intervalSec)} с, размер пинга: ${result.pingBytes ?: "—"} байт, кэш хостов: ${result.hostCache ?: "—"}, имена: ${if (result.resolveNames == true) "да" else "нет"}.",
                     )
                 }
+                routeChart(result.hops)
                 val widths = listOf(22f, 140f, 46f, 32f, 32f, 40f, 40f, 40f, 40f, 40f, 40f)
                 table(
                     widths,
@@ -218,6 +239,86 @@ object PdfReport {
             ensure(step)
             canvas?.drawText(value, margin, y, paint)
             y += step
+        }
+
+        /** Линия задержки по ответам с сеткой и пунктиром средней. */
+        private fun latencyChart(samples: List<Double>) {
+            val height = 70f
+            ensure(height + 14f)
+            val c = canvas ?: return
+            val left = margin + 30f
+            val right = margin + contentWidth
+            val top = y
+            val bottom = y + height
+            val max = (samples.maxOrNull() ?: 1.0).coerceAtLeast(1.0) * 1.15
+            fun yOf(v: Double) = (bottom - v / max * height).toFloat()
+            listOf(0.0, max / 2, max).forEach { mark ->
+                c.drawLine(left, yOf(mark), right, yOf(mark), line)
+                c.drawText(TextFormat.ms(mark).substringBefore('.'), margin, yOf(mark) + 3f, small)
+            }
+            val avg = samples.average()
+            c.drawLine(left, yOf(avg), right, yOf(avg), avgPaint)
+            val step = if (samples.size > 1) (right - left) / (samples.size - 1) else 0f
+            val path = android.graphics.Path()
+            samples.forEachIndexed { index, value ->
+                val x = left + index * step
+                if (index == 0) path.moveTo(x, yOf(value)) else path.lineTo(x, yOf(value))
+            }
+            c.drawPath(path, chartPaint)
+            y = bottom + 14f
+        }
+
+        /** Прыжки полосами: от лучшего до худшего времени, точка — средняя, цвет — по потерям. */
+        private fun routeChart(hops: List<HopRow>) {
+            val answered = hops.filter { it.avgMs != null }
+            if (answered.size < 2) return
+            val max = answered.maxOf { it.worstMs ?: it.avgMs ?: 0.0 }.coerceAtLeast(1.0)
+            val left = margin + 24f
+            val width = contentWidth - 24f
+            text("Задержка по прыжкам: полоса — лучшее…худшее, точка — средняя (0…${TextFormat.ms(max)} мс)", small, 14f)
+            hops.forEach { hop ->
+                ensure(12f)
+                val c = canvas ?: return
+                val center = y - 3f
+                c.drawText(hop.hop.toString(), margin, y, small)
+                c.drawRect(left, center - 2f, left + width, center + 2f, trackPaint)
+                val avg = hop.avgMs
+                if (avg != null) {
+                    val color = when {
+                        hop.lossPercent >= 10 -> 0xFFE11D48.toInt()
+                        hop.lossPercent > 0 -> 0xFFB45309.toInt()
+                        else -> 0xFF4F46E5.toInt()
+                    }
+                    barPaint.color = color
+                    barPaint.alpha = 90
+                    val best = (left + (hop.bestMs ?: avg) / max * width).toFloat()
+                    val worst = (left + (hop.worstMs ?: avg) / max * width).toFloat()
+                    c.drawRect(best, center - 2.5f, maxOf(worst, best + 2f), center + 2.5f, barPaint)
+                    barPaint.alpha = 255
+                    c.drawCircle((left + avg / max * width).toFloat(), center, 3f, barPaint)
+                }
+                y += 12f
+            }
+            gap(6f)
+        }
+
+        private fun verdictBox(verdict: Verdict) {
+            val (color, label) = when (verdict) {
+                Verdict.OK -> 0xFF047857.toInt() to "Канал в порядке"
+                Verdict.WARN -> 0xFFB45309.toInt() to "Есть замечания"
+                Verdict.PROBLEM -> 0xFFE11D48.toInt() to "Найдена проблема"
+            }
+            gap(6f)
+            ensure(26f)
+            val c = canvas ?: return
+            barPaint.color = color
+            barPaint.alpha = 30
+            c.drawRect(margin, y, margin + contentWidth, y + 22f, barPaint)
+            barPaint.alpha = 255
+            c.drawRect(margin, y, margin + 4f, y + 22f, barPaint)
+            val paint = paint(11f, bold = true, color = color)
+            c.drawText(label, margin + 12f, y + 15f, paint)
+            y += 28f
         }
 
         private fun gap(amount: Float) {
