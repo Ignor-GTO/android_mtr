@@ -48,6 +48,17 @@ object NetworkInfo {
             null
         }
 
+        val isWifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true ||
+            direct?.let { connectivity?.getNetworkCapabilities(it.network)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) } == true
+        val wifiLink = if (isWifi) readWifiLink(wifi) else null
+        val cell = if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true) readCell(context) else null
+        val hasIpv6 = listOfNotNull(link, pathLink).flatMap { it.linkAddresses }.any { address ->
+            val ip = address.address
+            ip is java.net.Inet6Address && !ip.isLinkLocalAddress && !ip.isSiteLocalAddress && !ip.isLoopbackAddress &&
+                // fc00::/7 — уникальные локальные адреса, в интернет по ним не выйти.
+                (ip.address[0].toInt() and 0xFE) != 0xFC
+        }
+
         return NetworkSnapshot(
             manufacturer = Build.MANUFACTURER.orEmpty().replaceFirstChar { it.uppercase() },
             model = Build.MODEL.orEmpty(),
@@ -66,7 +77,50 @@ object NetworkInfo {
             dnsServers = pathLink?.dnsServers?.mapNotNull { it.hostAddress }.orEmpty(),
             downKbps = caps?.linkDownstreamBandwidthKbps?.takeIf { it > 0 },
             upKbps = caps?.linkUpstreamBandwidthKbps?.takeIf { it > 0 },
+            wifiRssi = wifiLink?.rssi,
+            wifiLinkMbps = wifiLink?.linkMbps,
+            wifiStandard = wifiLink?.standard,
+            cellDbm = cell?.first,
+            cellLevel = cell?.second,
+            hasIpv6 = hasIpv6,
         )
+    }
+
+    private data class WifiLink(val rssi: Int?, val linkMbps: Int?, val standard: String?)
+
+    @Suppress("DEPRECATION")
+    private fun readWifiLink(wifi: WifiManager?): WifiLink? {
+        val info = runCatching { wifi?.connectionInfo }.getOrNull() ?: return null
+        if (info.networkId == -1 && info.rssi <= -127) return null
+        val rssi = info.rssi.takeIf { it in -126..-1 }
+        val link = info.linkSpeed.takeIf { it > 0 }
+        val standard = if (Build.VERSION.SDK_INT >= 30) {
+            when (info.wifiStandard) {
+                4 -> "Wi‑Fi 4 (802.11n)"
+                5 -> "Wi‑Fi 5 (802.11ac)"
+                6 -> "Wi‑Fi 6 (802.11ax)"
+                8 -> "Wi‑Fi 7 (802.11be)"
+                1 -> "802.11a/b/g"
+                else -> null
+            }
+        } else {
+            null
+        }
+        return WifiLink(rssi, link, standard)
+    }
+
+    /** Возвращает дБм и уровень 0–4. Разрешений не требует (API 28+). */
+    private fun readCell(context: Context): Pair<Int?, Int?>? {
+        if (Build.VERSION.SDK_INT < 28) return null
+        return runCatching {
+            val strength = context.getSystemService(TelephonyManager::class.java)?.signalStrength ?: return null
+            val dbm = if (Build.VERSION.SDK_INT >= 29) {
+                strength.cellSignalStrengths.map { it.dbm }.firstOrNull { it in -150..-20 }
+            } else {
+                null
+            }
+            dbm to strength.level
+        }.getOrNull()
     }
 
     @Suppress("DEPRECATION")

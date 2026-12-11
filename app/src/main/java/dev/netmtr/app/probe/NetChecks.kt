@@ -27,6 +27,38 @@ object NetChecks {
         }
     }
 
+    /**
+     * Время ответа DNS-сервера без кэша: спрашиваем случайное несуществующее имя,
+     * поэтому резолверу приходится идти к авторитетному серверу. Ответ «нет такого имени» — норма.
+     */
+    suspend fun dnsUncached(network: Network? = null): DnsResult = withContext(Dispatchers.IO) {
+        val name = "nm" + java.util.UUID.randomUUID().toString().take(12) + ".cloudflare.com"
+        val started = System.nanoTime()
+        try {
+            (network?.getAllByName(name) ?: InetAddress.getAllByName(name))
+            val elapsed = (System.nanoTime() - started) / 1_000_000
+            DnsResult(UNCACHED_LABEL, elapsed, emptyList(), null)
+        } catch (_: java.net.UnknownHostException) {
+            val elapsed = (System.nanoTime() - started) / 1_000_000
+            // Быстрый отказ (<5 мс) значит, что запрос до сервера не дошёл: нет сети или DNS.
+            if (elapsed < 5) {
+                DnsResult(UNCACHED_LABEL, null, emptyList(), "DNS-сервер не ответил")
+            } else {
+                DnsResult(UNCACHED_LABEL, elapsed, emptyList(), null)
+            }
+        } catch (error: Exception) {
+            DnsResult(UNCACHED_LABEL, null, emptyList(), error.message ?: "ошибка DNS")
+        }
+    }
+
+    /** Провайдер и номер AS по внешнему IP, например «AS8193 Uzbektelekom». */
+    suspend fun isp(network: Network? = null): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val text = getText("https://ipinfo.io/json", network)
+            Regex("""\"org\"\s*:\s*\"([^\"]{1,120})\"""").find(text)?.groupValues?.get(1)
+        }.getOrNull()
+    }
+
     suspend fun httpGenerate204(network: Network? = null): HttpResult = withContext(Dispatchers.IO) {
         val connection = (openUrl(GENERATE_204, network) as HttpURLConnection).apply {
             instanceFollowRedirects = false
@@ -104,4 +136,5 @@ object NetChecks {
     }
 
     private const val GENERATE_204 = "https://www.google.com/generate_204"
+    const val UNCACHED_LABEL = "случайное имя (без кэша)"
 }

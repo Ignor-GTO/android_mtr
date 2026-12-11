@@ -16,6 +16,8 @@ object TelegramReport {
             appendLine("Spectr IT NetMTR-2 — ${result.mode.title} — ${result.host}")
             appendLine(ReportText.timeFormat.format(result.startedAt))
             if (result.stopped) appendLine("Остановлено вручную, данные частичные.")
+            result.isp?.let { appendLine("Провайдер: $it") }
+            result.network?.wifiRssi?.let { appendLine("Сигнал Wi‑Fi: $it дБм") }
             result.gatewayPing?.let { appendLine(pingLine("Шлюз", it)) }
             result.targetPing?.let { appendLine(pingLine("Цель", it)) }
             result.hops.lastOrNull()?.let { last ->

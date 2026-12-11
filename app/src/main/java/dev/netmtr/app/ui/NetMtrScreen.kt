@@ -218,7 +218,7 @@ fun NetMtrScreen(viewModel: MainViewModel = viewModel()) {
         AlertDialog(
             onDismissRequest = { confirmSpeed = false },
             title = { Text("Лимитное подключение") },
-            text = { Text("Замер скорости скачает и отправит около 28 МБ. На мобильном интернете это может стоить денег.") },
+            text = { Text("Замер скорости скачает и отправит до 50 МБ. На мобильном интернете это может стоить денег.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmSpeed = false
@@ -480,7 +480,12 @@ private fun SetupForm(
         title = "Пинг",
         summary = "${state.pingCount} пакетов · таймаут ${state.timeoutSec} с",
     ) {
-        Stepper("Пингов", state.pingCount, 1..50, true, viewModel::setPingCount, Modifier.fillMaxWidth())
+        Stepper("Пингов", state.pingCount, 10..dev.netmtr.app.MAX_PING_COUNT, true, viewModel::setPingCount, Modifier.fillMaxWidth(), step = 10)
+        Text(
+            "Чтобы заметить потери в 1–2%, нужно хотя бы 50–100 пакетов.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         Stepper("Таймаут (пинг и MTR), с", state.timeoutSec, 1..5, true, viewModel::setTimeout, Modifier.fillMaxWidth())
     }
     SettingsSection(
@@ -1149,7 +1154,7 @@ private fun HopTable(hops: List<HopRow>) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        "лучш ${TextFormat.ms(row.bestMs)} · худш ${TextFormat.ms(row.worstMs)} · посл ${TextFormat.ms(row.lastMs)}",
+                        "лучш ${TextFormat.ms(row.bestMs)} · худш ${TextFormat.ms(row.worstMs)} · посл ${TextFormat.ms(row.lastMs)} · σ ${TextFormat.ms(row.stdevMs)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

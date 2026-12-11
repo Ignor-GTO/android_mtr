@@ -33,6 +33,11 @@ object ReportText {
             appendLine("Доступ подтверждён: ${yesNo(network.validated)}")
             appendLine("Лимитное подключение: ${yesNo(network.metered)}")
             network.ssid?.let { appendLine("Wi‑Fi: $it") }
+            network.wifiRssi?.let { appendLine("Сигнал Wi‑Fi: $it дБм") }
+            network.wifiLinkMbps?.let { appendLine("Скорость соединения Wi‑Fi: $it Мбит/с") }
+            network.wifiStandard?.let { appendLine("Стандарт Wi‑Fi: $it") }
+            network.cellDbm?.let { appendLine("Сигнал мобильной сети: $it дБм") }
+            network.cellLevel?.let { appendLine("Уровень сигнала по Android: $it из 4") }
             network.carrier?.let { appendLine("Оператор: $it") }
             appendLine(
                 "Локальные адреса: ${network.localAddresses.joinToString(", ").ifBlank { "нет" }}",
@@ -57,6 +62,31 @@ object ReportText {
                 result.location?.let { "код страны $it" },
             ).joinToString(", ")
             appendLine(if (extra.isBlank()) result.publicIp else "${result.publicIp} ($extra)")
+        }
+        result.isp?.let { appendLine("Провайдер: $it") }
+
+        result.ipv6?.let { check ->
+            appendLine()
+            appendLine("IPv6")
+            appendLine("----")
+            when {
+                !check.hasAddress -> appendLine("У устройства нет глобального IPv6-адреса.")
+                check.ping != null -> appendLine(
+                    "Работает: ${PathChecks.IPV6_TARGET}, потери ${TextFormat.pct(check.ping.lossPercent)}, средняя ${TextFormat.msUnit(check.ping.avgMs)}",
+                )
+                else -> appendLine("Адрес есть, но узел не отвечает: ${check.error ?: "—"}")
+            }
+        }
+
+        result.mtu?.let { check ->
+            appendLine()
+            appendLine("MTU пути")
+            appendLine("--------")
+            if (check.pathMtu != null) {
+                appendLine("До ${check.target} проходит пакет ${check.pathMtu} байт без фрагментации.")
+            } else {
+                appendLine("Не определён: ${check.error ?: "—"}")
+            }
         }
 
         if (result.dns.isNotEmpty()) {

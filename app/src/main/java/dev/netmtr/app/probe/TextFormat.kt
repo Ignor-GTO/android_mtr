@@ -52,6 +52,7 @@ object TextFormat {
             "Сред".padStart(8) +
             "Худш".padStart(8) +
             "Посл".padStart(8) +
+            "StDev".padStart(8) +
             "Джит".padStart(8)
     }
 
@@ -67,6 +68,7 @@ object TextFormat {
             ms(row.avgMs).padStart(8) +
             ms(row.worstMs).padStart(8) +
             ms(row.lastMs).padStart(8) +
+            ms(row.stdevMs).padStart(8) +
             ms(row.jitterMs).padStart(8)
     }
 }

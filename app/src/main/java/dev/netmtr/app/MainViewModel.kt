@@ -25,6 +25,9 @@ import dev.netmtr.app.probe.ProbeException
 import dev.netmtr.app.probe.Conclusions
 import dev.netmtr.app.probe.ChannelLevel
 import dev.netmtr.app.probe.Redact
+import dev.netmtr.app.probe.Ipv6Check
+import dev.netmtr.app.probe.MtuCheck
+import dev.netmtr.app.probe.PathChecks
 import dev.netmtr.app.probe.ReportText
 import dev.netmtr.app.probe.RouteBind
 import dev.netmtr.app.probe.SpeedResult
@@ -68,7 +71,7 @@ data class UiState(
     val cycles: Int = 100,
     val maxHops: Int = 20,
     val timeoutSec: Int = 2,
-    val pingCount: Int = 10,
+    val pingCount: Int = 50,
     val intervalTenths: Int = 10,
     val pingSize: Int = 64,
     val maxHosts: Int = 60,
@@ -91,6 +94,7 @@ data class UiState(
 )
 
 private const val MIN_INTERVAL_TENTHS = 5
+const val MAX_PING_COUNT = 500
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val ping = PingClient()
@@ -110,7 +114,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setCycles(value: Int) = setNumber { it.copy(cycles = value.coerceIn(10, 200)) }
     fun setMaxHops(value: Int) = setNumber { it.copy(maxHops = value.coerceIn(1, 40)) }
     fun setTimeout(value: Int) = setNumber { it.copy(timeoutSec = value.coerceIn(1, 5)) }
-    fun setPingCount(value: Int) = setNumber { it.copy(pingCount = value.coerceIn(1, 50)) }
+    fun setPingCount(value: Int) = setNumber { it.copy(pingCount = value.coerceIn(1, MAX_PING_COUNT)) }
     fun setIntervalTenths(value: Int) = setNumber { it.copy(intervalTenths = value.coerceIn(MIN_INTERVAL_TENTHS, 50)) }
     fun setPingSize(value: Int) = setNumber { it.copy(pingSize = value.coerceIn(32, 1472)) }
     fun setMaxHosts(value: Int) = setNumber { it.copy(maxHosts = value.coerceIn(10, 200)) }
@@ -130,7 +134,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             cycles = prefs.getInt("cycles", defaults.cycles).coerceIn(10, 200),
             maxHops = prefs.getInt("maxHops", defaults.maxHops).coerceIn(1, 40),
             timeoutSec = prefs.getInt("timeoutSec", defaults.timeoutSec).coerceIn(1, 5),
-            pingCount = prefs.getInt("pingCount", defaults.pingCount).coerceIn(1, 50),
+            pingCount = prefs.getInt("pingCount", defaults.pingCount).coerceIn(1, MAX_PING_COUNT),
             intervalTenths = prefs.getInt("intervalTenths", defaults.intervalTenths).coerceIn(MIN_INTERVAL_TENTHS, 50),
             pingSize = prefs.getInt("pingSize", defaults.pingSize).coerceIn(32, 1472),
             maxHosts = prefs.getInt("maxHosts", defaults.maxHosts).coerceIn(10, 200),
@@ -291,7 +295,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 add("cloudflare.com")
                 if (!Hosts.isIp(draft.host)) add(draft.host)
             }
-            val dnsTask = async { names.map { NetChecks.dns(it, direct) } }
+            val dnsTask = async { names.map { NetChecks.dns(it, direct) } + NetChecks.dnsUncached(direct) }
+            val ispTask = async { NetChecks.isp(direct) }
             val httpTask = async { NetChecks.httpGenerate204(direct) }
             val tcpTask = async { NetChecks.tcp(draft.host, network = direct) }
             val edge = edgeTask.await()
@@ -301,7 +306,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             draft.dns += dnsTask.await()
             draft.http = httpTask.await()
             draft.tcp = tcpTask.await()
+            draft.isp = ispTask.await()
         }
+        refreshInfo(draft)
+        _state.update { it.copy(phase = RunPhase.EDGE, status = "IPv6 и MTU…", progress = null) }
+        draft.ipv6 = PathChecks.ipv6(ping, draft.network?.hasIpv6 == true)
+        draft.mtu = offVpn { bind -> PathChecks.mtu(ping, bind) }
         refreshInfo(draft)
 
         val gateway = draft.network?.gateway
@@ -535,6 +545,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val extra = listOfNotNull(draft.location, draft.colo).joinToString(" · ")
             lines += if (extra.isBlank()) "Внешний IP: $ip" else "Внешний IP: $ip ($extra)"
         }
+        draft.isp?.let { lines += "Провайдер: $it" }
+        draft.network?.wifiRssi?.let { rssi ->
+            val link = draft.network?.wifiLinkMbps?.let { ", $it Мбит/с" }.orEmpty()
+            lines += "Сигнал Wi‑Fi: $rssi дБм$link"
+        }
+        draft.network?.cellDbm?.let { lines += "Сигнал мобильной сети: $it дБм" }
+        draft.ipv6?.let { check ->
+            lines += "IPv6: " + when {
+                !check.hasAddress -> "нет адреса"
+                check.ping != null -> "работает, потери ${TextFormat.pct(check.ping.lossPercent)}"
+                else -> check.error ?: "не отвечает"
+            }
+        }
+        draft.mtu?.let { check ->
+            lines += "MTU пути: " + (check.pathMtu?.toString() ?: check.error ?: "—")
+        }
         draft.dns.forEach { item ->
             lines += if (item.error != null) {
                 "DNS ${item.name}: ${item.error}"
@@ -636,6 +662,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         var resolveNames: Boolean? = null
         @Volatile var wifi: WifiSurvey? = null
         @Volatile var lan: LanSurvey? = null
+        var isp: String? = null
+        var ipv6: Ipv6Check? = null
+        var mtu: MtuCheck? = null
 
         fun toResult(stopped: Boolean, version: String): TestResult {
             return TestResult(
@@ -669,6 +698,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 resolveNames = resolveNames,
                 wifi = wifi,
                 lan = lan,
+                isp = isp,
+                ipv6 = ipv6,
+                mtu = mtu,
             )
         }
     }

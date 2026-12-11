@@ -11,6 +11,7 @@ object Redact {
     fun apply(result: TestResult): TestResult {
         return result.copy(
             publicIp = result.publicIp?.let(::maskIp),
+            isp = result.isp,
             network = result.network?.copy(ssid = result.network.ssid?.let { HIDDEN }),
             wifi = result.wifi?.copy(
                 connectedSsid = result.wifi.connectedSsid?.let { HIDDEN },

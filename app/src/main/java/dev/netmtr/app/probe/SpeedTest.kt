@@ -2,6 +2,8 @@ package dev.netmtr.app.probe
 
 import android.net.Network
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -12,6 +14,7 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.ThreadLocalRandom
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.coroutineContext
 
 object SpeedTest {
@@ -83,28 +86,116 @@ object SpeedTest {
         }
     }
 
+    /**
+     * Загрузка в несколько потоков. Один TCP-поток на быстрых и дальних каналах
+     * не успевает разогнаться и занижает результат; Speedtest и Cloudflare тоже
+     * качают параллельно. Если Cloudflare недоступен, пробуем один поток с OVH.
+     */
     private suspend fun transferDownload(network: Network?, onStatus: (String) -> Unit): Sample {
-        var lastError: String? = null
-        for (url in downloadUrls()) {
-            coroutineContext.ensureActive()
-            try {
-                return readFor(url, network, DOWNLOAD_LIMIT_MS, onStatus, "Загрузка")
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                lastError = error.message ?: "ошибка загрузки"
-            }
+        val primary = parallel(DOWNLOAD_STREAMS, DOWNLOAD_LIMIT_MS, DOWNLOAD_CAP_BYTES, "Загрузка", onStatus) { total, deadline ->
+            pumpDown("https://speed.cloudflare.com/__down?bytes=25000000&r=${System.nanoTime()}", network, total, deadline)
         }
-        return Sample(null, 0L, 0L, lastError ?: "не удалось скачать проверочный файл")
-    }
-
-    private suspend fun transferUpload(network: Network?, onStatus: (String) -> Unit): Sample {
+        if (primary.mbps != null) return primary
         return try {
-            writeFor(UPLOAD_URL, network, UPLOAD_LIMIT_MS, onStatus)
+            readFor(FALLBACK_DOWNLOAD_URL, network, DOWNLOAD_LIMIT_MS, onStatus, "Загрузка")
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            Sample(null, 0L, 0L, error.message ?: "ошибка отдачи")
+            Sample(null, 0L, 0L, primary.error ?: error.message ?: "не удалось скачать проверочный файл")
+        }
+    }
+
+    private suspend fun transferUpload(network: Network?, onStatus: (String) -> Unit): Sample {
+        return parallel(UPLOAD_STREAMS, UPLOAD_LIMIT_MS, UPLOAD_CAP_BYTES, "Отдача", onStatus) { total, deadline ->
+            pumpUp(UPLOAD_URL, network, total, deadline)
+        }
+    }
+
+    private suspend fun parallel(
+        streams: Int,
+        limitMs: Long,
+        capBytes: Long,
+        label: String,
+        onStatus: (String) -> Unit,
+        pump: suspend (AtomicLong, Deadline) -> Unit,
+    ): Sample = coroutineScope {
+        val total = AtomicLong()
+        val started = System.nanoTime()
+        val deadline = Deadline(started + limitMs * 1_000_000, capBytes)
+        val errors = java.util.concurrent.ConcurrentLinkedQueue<String>()
+        val ticker = launch {
+            while (true) {
+                delay(500)
+                onStatus("$label: ${TextFormat.mbps(mbps(total.get(), elapsedMs(started).coerceAtLeast(1)))}")
+            }
+        }
+        val jobs = (1..streams).map {
+            async(Dispatchers.IO) {
+                try {
+                    pump(total, deadline)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    errors += error.message ?: "ошибка соединения"
+                }
+            }
+        }
+        try {
+            jobs.awaitAll()
+        } finally {
+            ticker.cancel()
+        }
+        val ms = elapsedMs(started).coerceAtLeast(1)
+        val bytes = total.get()
+        if (bytes < 32 * 1024) {
+            Sample(null, bytes, ms, errors.firstOrNull() ?: "слишком мало данных")
+        } else {
+            Sample(mbps(bytes, ms), bytes, ms, null)
+        }
+    }
+
+    private class Deadline(val atNanos: Long, val capBytes: Long) {
+        fun reached(total: AtomicLong) = System.nanoTime() >= atNanos || total.get() >= capBytes
+    }
+
+    private suspend fun pumpDown(url: String, network: Network?, total: AtomicLong, deadline: Deadline) {
+        val connection = open(url, network, "GET")
+        try {
+            val code = connection.responseCode
+            if (code !in 200..299) throw IOException("сервер ответил $code")
+            val buffer = ByteArray(32 * 1024)
+            connection.inputStream.use { input ->
+                while (!deadline.reached(total)) {
+                    coroutineContext.ensureActive()
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    total.addAndGet(read.toLong())
+                }
+            }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private suspend fun pumpUp(url: String, network: Network?, total: AtomicLong, deadline: Deadline) {
+        val connection = open(url, network, "POST")
+        connection.doOutput = true
+        connection.setChunkedStreamingMode(0)
+        connection.setRequestProperty("Content-Type", "application/octet-stream")
+        val buffer = ByteArray(16 * 1024).also { ThreadLocalRandom.current().nextBytes(it) }
+        try {
+            connection.outputStream.use { output ->
+                while (!deadline.reached(total)) {
+                    coroutineContext.ensureActive()
+                    output.write(buffer)
+                    total.addAndGet(buffer.size.toLong())
+                }
+            }
+            val code = connection.responseCode
+            if (code !in 200..299) throw IOException("сервер ответил $code")
+            runCatching { connection.inputStream.use { it.readBytes() } }
+        } finally {
+            connection.disconnect()
         }
     }
 
@@ -145,34 +236,6 @@ object SpeedTest {
         }
     }
 
-    private suspend fun writeFor(url: String, network: Network?, limitMs: Long, onStatus: (String) -> Unit): Sample {
-        val connection = open(url, network, "POST")
-        connection.doOutput = true
-        connection.setChunkedStreamingMode(0)
-        connection.setRequestProperty("Content-Type", "application/octet-stream")
-        val buffer = ByteArray(16 * 1024).also { ThreadLocalRandom.current().nextBytes(it) }
-        var bytes = 0L
-        val started = System.nanoTime()
-        try {
-            connection.outputStream.use { output ->
-                while (elapsedMs(started) < limitMs && bytes < UPLOAD_CAP_BYTES) {
-                    coroutineContext.ensureActive()
-                    output.write(buffer)
-                    bytes += buffer.size
-                    onStatus("Отдача: ${TextFormat.mbps(mbps(bytes, elapsedMs(started).coerceAtLeast(1)))}")
-                }
-            }
-            val code = connection.responseCode
-            if (code !in 200..299) throw IOException("сервер ответил $code")
-            runCatching { connection.inputStream.use { it.readBytes() } }
-            val ms = elapsedMs(started).coerceAtLeast(1)
-            if (bytes < 32 * 1024) throw IOException("слишком мало данных")
-            return Sample(mbps(bytes, ms), bytes, ms, null)
-        } finally {
-            connection.disconnect()
-        }
-    }
-
     private fun open(url: String, network: Network?, method: String): HttpURLConnection {
         return (NetChecks.openUrl(url, network) as HttpURLConnection).apply {
             instanceFollowRedirects = true
@@ -194,14 +257,6 @@ object SpeedTest {
         }
     }
 
-    private fun downloadUrls(): List<String> {
-        val salt = System.currentTimeMillis()
-        return listOf(
-            "https://speed.cloudflare.com/__down?bytes=20000000&r=$salt",
-            "https://proof.ovh.net/files/10Mb.dat",
-        )
-    }
-
     private fun elapsedMs(startedNanos: Long): Long = (System.nanoTime() - startedNanos) / 1_000_000
 
     private fun mbps(bytes: Long, ms: Long): Double {
@@ -213,7 +268,11 @@ object SpeedTest {
 
     private const val DOWNLOAD_LIMIT_MS = 8_000L
     private const val UPLOAD_LIMIT_MS = 6_000L
-    private const val UPLOAD_CAP_BYTES = 8_000_000L
+    private const val UPLOAD_CAP_BYTES = 10_000_000L
+    private const val DOWNLOAD_CAP_BYTES = 40_000_000L
+    private const val DOWNLOAD_STREAMS = 4
+    private const val UPLOAD_STREAMS = 2
+    private const val FALLBACK_DOWNLOAD_URL = "https://proof.ovh.net/files/10Mb.dat"
     private const val UPLOAD_URL = "https://speed.cloudflare.com/__up"
     private const val LATENCY_HOST = "1.1.1.1"
     private const val LATENCY_PAUSE_MS = 250L

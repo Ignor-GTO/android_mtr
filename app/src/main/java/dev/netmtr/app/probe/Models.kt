@@ -27,6 +27,7 @@ data class HopRow(
     val lastMs: Double?,
     val jitterMs: Double?,
     val reachedTarget: Boolean,
+    val stdevMs: Double? = null,
 )
 
 data class PingSummary(
@@ -77,6 +78,14 @@ data class NetworkSnapshot(
     val dnsServers: List<String>,
     val downKbps: Int?,
     val upKbps: Int?,
+    /** Сигнал своего Wi‑Fi, дБм. Обычно хорошо выше −60, плохо ниже −70. */
+    val wifiRssi: Int? = null,
+    val wifiLinkMbps: Int? = null,
+    val wifiStandard: String? = null,
+    /** Сигнал мобильной сети: дБм и уровень 0–4 по оценке Android. */
+    val cellDbm: Int? = null,
+    val cellLevel: Int? = null,
+    val hasIpv6: Boolean = false,
 )
 
 data class DnsResult(
@@ -105,6 +114,25 @@ data class EdgeInfo(
     val colo: String?,
     val location: String?,
 )
+
+/** Проверка IPv6: есть ли глобальный адрес и отвечает ли узел в интернете по IPv6. */
+data class Ipv6Check(
+    val hasAddress: Boolean,
+    val ping: PingSummary?,
+    val error: String?,
+)
+
+/**
+ * Проверка MTU пути: самый большой пакет, который прошёл с запретом фрагментации.
+ * [pathMtu] = размер данных + 28 байт заголовков IPv4 и ICMP.
+ */
+data class MtuCheck(
+    val target: String,
+    val largestPayload: Int?,
+    val error: String?,
+) {
+    val pathMtu: Int? get() = largestPayload?.plus(28)
+}
 
 data class SpeedResult(
     val downloadMbps: Double?,
@@ -151,6 +179,9 @@ data class TestResult(
     val resolveNames: Boolean? = null,
     val wifi: WifiSurvey? = null,
     val lan: LanSurvey? = null,
+    val isp: String? = null,
+    val ipv6: Ipv6Check? = null,
+    val mtu: MtuCheck? = null,
 )
 
 object Rtt {
@@ -159,6 +190,14 @@ object Rtt {
         val sorted = samples.sorted()
         val mid = sorted.size / 2
         return if (sorted.size % 2 == 0) (sorted[mid - 1] + sorted[mid]) / 2.0 else sorted[mid]
+    }
+
+    /** Стандартное отклонение задержки, как колонка StDev в mtr и WinMTR. */
+    fun stdev(samples: List<Double>): Double? {
+        if (samples.size < 2) return null
+        val mean = samples.average()
+        val variance = samples.sumOf { (it - mean) * (it - mean) } / samples.size
+        return kotlin.math.sqrt(variance)
     }
 
     fun jitter(samples: List<Double>): Double? {

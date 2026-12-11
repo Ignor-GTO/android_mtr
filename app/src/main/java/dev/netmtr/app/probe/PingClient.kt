@@ -112,6 +112,28 @@ class PingClient(
         }
     }
 
+    /**
+     * Один пинг с запретом фрагментации (-M do). true — пакет прошёл,
+     * false — не прошёл (таймаут или «message too long»), null — ping не знает -M.
+     */
+    suspend fun dfEcho(host: String, payloadBytes: Int, timeoutSec: Int = 2, source: String? = null): Boolean? {
+        val command = mutableListOf(pingBinary, "-4", "-n")
+        if (!source.isNullOrBlank()) command += listOf("-I", source)
+        command += listOf("-c", "1", "-W", timeoutSec.toString(), "-M", "do", "-s", payloadBytes.toString(), host)
+        return try {
+            val outcome = collect(host, command, 1, timeoutSec) {}
+            when {
+                outcome.samples.isNotEmpty() || outcome.echoes.isNotEmpty() -> true
+                outcome.usage -> null
+                else -> false
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     suspend fun oneRtt(host: String, timeoutSec: Int = 1, payloadBytes: Int = 64): Double? {
         return try {
             val attempts = commands(host, count = 1, timeoutSec = timeoutSec, ttl = null, payloadBytes = payloadBytes, numeric = true)

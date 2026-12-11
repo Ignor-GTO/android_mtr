@@ -20,6 +20,32 @@ object Conclusions {
             notes += "Система не подтвердила доступ в интернет. Возможен портал авторизации Wi‑Fi или обрыв."
         }
 
+        network?.wifiRssi?.let { rssi ->
+            if (rssi <= -75) {
+                notes += "Слабый сигнал Wi‑Fi: $rssi дБм. Потери и скачки задержки, скорее всего, из-за расстояния до роутера или стен."
+                problem = true
+            } else if (rssi <= -67) {
+                notes += "Сигнал Wi‑Fi средний: $rssi дБм. Для звонков и видео лучше ближе к роутеру."
+            }
+        }
+        network?.cellDbm?.let { dbm ->
+            if (dbm <= -110) {
+                notes += "Слабый сигнал мобильной сети: $dbm дБм."
+                problem = true
+            }
+        }
+        result.mtu?.pathMtu?.let { mtu ->
+            if (mtu < 1500) {
+                notes += "MTU пути $mtu вместо 1500. Если некоторые сайты грузятся через раз, стоит проверить MTU/MSS у провайдера или на роутере (типично для PPPoE: 1492)."
+            }
+        }
+        result.ipv6?.let { check ->
+            if (check.hasAddress && check.ping == null) {
+                notes += "У устройства есть IPv6-адрес, но IPv6 в интернет не работает (${check.error ?: "нет ответа"}). Это может замедлять открытие сайтов."
+                problem = true
+            }
+        }
+
         result.speed?.let { speed ->
             if (speed.downloadError == null && speed.downloadMbps != null && speed.downloadMbps < 5.0) {
                 notes += "Загрузка ${TextFormat.mbps(speed.downloadMbps)}. Для видео и больших файлов этого часто мало."

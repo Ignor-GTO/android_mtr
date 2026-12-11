@@ -117,12 +117,28 @@ object PdfReport {
                 paragraph("${network.manufacturer} ${network.model}, Android ${network.androidRelease}")
                 paragraph("Сеть: ${network.networkType}. VPN: ${if (network.vpn) "да" else "нет"}.")
                 network.ssid?.let { paragraph("Wi‑Fi: $it") }
+                network.wifiRssi?.let { rssi ->
+                    val extra = listOfNotNull(network.wifiLinkMbps?.let { "$it Мбит/с" }, network.wifiStandard).joinToString(", ")
+                    paragraph("Сигнал Wi‑Fi: $rssi дБм" + if (extra.isBlank()) "" else ", $extra")
+                }
+                network.cellDbm?.let { paragraph("Сигнал мобильной сети: $it дБм") }
                 paragraph("Шлюз: ${network.gateway ?: "не определён"}")
                 paragraph("DNS: ${network.dnsServers.joinToString(", ").ifBlank { "нет" }}")
                 paragraph("Адреса: ${network.localAddresses.joinToString(", ").ifBlank { "нет" }}")
             }
             heading("Внешний адрес")
             paragraph(result.publicIp ?: "Не удалось определить.")
+            result.isp?.let { paragraph("Провайдер: $it") }
+            result.ipv6?.let { check ->
+                paragraph(
+                    "IPv6: " + when {
+                        !check.hasAddress -> "нет адреса"
+                        check.ping != null -> "работает, потери ${TextFormat.pct(check.ping.lossPercent)}"
+                        else -> check.error ?: "не отвечает"
+                    },
+                )
+            }
+            result.mtu?.let { check -> paragraph("MTU пути: ${check.pathMtu?.toString() ?: check.error ?: "—"}") }
             if (result.dns.isNotEmpty()) {
                 heading("DNS")
                 result.dns.forEach { item ->
@@ -161,10 +177,10 @@ object PdfReport {
                         "Интервал: ${String.format(java.util.Locale.US, "%.1f", result.intervalSec)} с, размер пинга: ${result.pingBytes ?: "—"} байт, кэш хостов: ${result.hostCache ?: "—"}, имена: ${if (result.resolveNames == true) "да" else "нет"}.",
                     )
                 }
-                val widths = listOf(24f, 150f, 50f, 34f, 34f, 44f, 44f, 44f, 44f, 44f)
+                val widths = listOf(22f, 140f, 46f, 32f, 32f, 40f, 40f, 40f, 40f, 40f, 40f)
                 table(
                     widths,
-                    listOf("#", "Узел", "Потери", "Отпр", "Прин", "Лучш", "Сред", "Худш", "Посл", "Джит"),
+                    listOf("#", "Узел", "Потери", "Отпр", "Прин", "Лучш", "Сред", "Худш", "Посл", "StDev", "Джит"),
                     result.hops.map { hop ->
                         val address = if (hop.addresses.size > 1) "${hop.address} +${hop.addresses.size - 1}" else hop.address
                         listOf(
@@ -177,6 +193,7 @@ object PdfReport {
                             TextFormat.ms(hop.avgMs),
                             TextFormat.ms(hop.worstMs),
                             TextFormat.ms(hop.lastMs),
+                            TextFormat.ms(hop.stdevMs),
                             TextFormat.ms(hop.jitterMs),
                         )
                     },

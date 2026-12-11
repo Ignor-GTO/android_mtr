@@ -201,6 +201,7 @@ class MtrEngine(private val ping: PingClient) {
                 lastMs = samples.lastOrNull(),
                 jitterMs = Rtt.jitter(samples),
                 reachedTarget = reachedTarget,
+                stdevMs = Rtt.stdev(samples),
             )
         }
     }
