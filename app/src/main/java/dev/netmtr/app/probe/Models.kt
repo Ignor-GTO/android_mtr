@@ -2,14 +2,17 @@ package dev.netmtr.app.probe
 
 import java.time.ZonedDateTime
 
-enum class TestMode(val title: String) {
-    FULL("Полная проверка"),
-    MTR("MTR"),
-    TRACE("Трассировка"),
-    PING("Пинг"),
-    SPEED("Скорость"),
-    WIFI("Частоты Wi‑Fi"),
-    LAN("Устройства в сети"),
+enum class TestMode(private val ru: String, private val en: String) {
+    FULL("Полная проверка", "Full check"),
+    MTR("MTR", "MTR"),
+    TRACE("Трассировка", "Traceroute"),
+    PING("Пинг", "Ping"),
+    SPEED("Скорость", "Speed"),
+    WIFI("Частоты Wi‑Fi", "Wi‑Fi channels"),
+    LAN("Устройства в сети", "Network devices"),
+    ;
+
+    val title: String get() = tr(ru, en)
 }
 
 class ProbeException(message: String) : Exception(message)
@@ -27,6 +30,9 @@ data class HopRow(
     val lastMs: Double?,
     val jitterMs: Double?,
     val reachedTarget: Boolean,
+    val stdevMs: Double? = null,
+    /** Сеть, которой принадлежит адрес прыжка, например «AS8193 Uzbektelekom». */
+    val asn: String? = null,
 )
 
 data class PingSummary(
@@ -77,6 +83,14 @@ data class NetworkSnapshot(
     val dnsServers: List<String>,
     val downKbps: Int?,
     val upKbps: Int?,
+    /** Сигнал своего Wi‑Fi, дБм. Обычно хорошо выше −60, плохо ниже −70. */
+    val wifiRssi: Int? = null,
+    val wifiLinkMbps: Int? = null,
+    val wifiStandard: String? = null,
+    /** Сигнал мобильной сети: дБм и уровень 0–4 по оценке Android. */
+    val cellDbm: Int? = null,
+    val cellLevel: Int? = null,
+    val hasIpv6: Boolean = false,
 )
 
 data class DnsResult(
@@ -105,6 +119,25 @@ data class EdgeInfo(
     val colo: String?,
     val location: String?,
 )
+
+/** Проверка IPv6: есть ли глобальный адрес и отвечает ли узел в интернете по IPv6. */
+data class Ipv6Check(
+    val hasAddress: Boolean,
+    val ping: PingSummary?,
+    val error: String?,
+)
+
+/**
+ * Проверка MTU пути: самый большой пакет, который прошёл с запретом фрагментации.
+ * [pathMtu] = размер данных + 28 байт заголовков IPv4 и ICMP.
+ */
+data class MtuCheck(
+    val target: String,
+    val largestPayload: Int?,
+    val error: String?,
+) {
+    val pathMtu: Int? get() = largestPayload?.plus(28)
+}
 
 data class SpeedResult(
     val downloadMbps: Double?,
@@ -151,6 +184,9 @@ data class TestResult(
     val resolveNames: Boolean? = null,
     val wifi: WifiSurvey? = null,
     val lan: LanSurvey? = null,
+    val isp: String? = null,
+    val ipv6: Ipv6Check? = null,
+    val mtu: MtuCheck? = null,
 )
 
 object Rtt {
@@ -159,6 +195,14 @@ object Rtt {
         val sorted = samples.sorted()
         val mid = sorted.size / 2
         return if (sorted.size % 2 == 0) (sorted[mid - 1] + sorted[mid]) / 2.0 else sorted[mid]
+    }
+
+    /** Стандартное отклонение задержки, как колонка StDev в mtr и WinMTR. */
+    fun stdev(samples: List<Double>): Double? {
+        if (samples.size < 2) return null
+        val mean = samples.average()
+        val variance = samples.sumOf { (it - mean) * (it - mean) } / samples.size
+        return kotlin.math.sqrt(variance)
     }
 
     fun jitter(samples: List<Double>): Double? {
@@ -172,15 +216,45 @@ object Rtt {
 }
 
 object Hosts {
+    /**
+     * Приводит ввод к виду, который безопасно передать утилите ping одним аргументом.
+     * Адрес не может начинаться с «-», иначе ping принял бы его за опцию.
+     * Домены с кириллицей переводятся в punycode.
+     */
     fun normalize(raw: String): String? {
         var host = raw.trim()
         if (host.startsWith("[") && host.endsWith("]") && host.length > 2) {
             host = host.substring(1, host.length - 1)
         }
-        if (host.length !in 1..253) return null
-        if (!host.all { it.isLetterOrDigit() || it in ".-:%" }) return null
-        if (".." in host) return null
-        return host
+        host = host.trimEnd('.')
+        if (host.isEmpty() || host.startsWith("-")) return null
+        if (host.contains(':')) return host.takeIf { isIpv6Literal(it) }
+        val ascii = try {
+            java.net.IDN.toASCII(host, java.net.IDN.ALLOW_UNASSIGNED)
+        } catch (_: IllegalArgumentException) {
+            return null
+        }
+        if (ascii.length !in 1..253) return null
+        if (!ascii.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '.' || it == '-' }) return null
+        val labels = ascii.split('.')
+        if (labels.any { it.isEmpty() || it.length > 63 || it.startsWith("-") || it.endsWith("-") }) return null
+        return ascii.lowercase()
+    }
+
+    private fun isIpv6Literal(value: String): Boolean {
+        val address = value.substringBefore('%')
+        if (value.contains('%')) {
+            val zone = value.substringAfter('%')
+            if (zone.isEmpty() || !zone.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it in "._-" }) return false
+        }
+        if (address.count { it == ':' } < 2) return false
+        if (!address.all { it in '0'..'9' || it.lowercaseChar() in 'a'..'f' || it == ':' || it == '.' }) return false
+        if (address.split("::").size > 2) return false
+        val groups = address.split(':')
+        if (groups.size > 8) return false
+        return groups.withIndex().all { (index, group) ->
+            group.length <= 4 || (group.contains('.') && index == groups.lastIndex)
+        }
     }
 
     fun isPrivate(host: String): Boolean {
@@ -189,7 +263,8 @@ object Hosts {
         if (parts.size != 4) return false
         val a = parts[0]
         val b = parts[1]
-        return a == 10 || a == 127 || (a == 192 && b == 168) || (a == 172 && b in 16..31) || (a == 100 && b in 64..127)
+        return a == 10 || a == 127 || (a == 192 && b == 168) || (a == 172 && b in 16..31) ||
+            (a == 100 && b in 64..127) || (a == 169 && b == 254)
     }
 
     fun isIp(host: String): Boolean {

@@ -73,8 +73,11 @@ private fun DeskApp() {
     fun launch(needsHost: Boolean = true, block: suspend (String) -> String) {
         if (running) return
         val target = host.trim()
-        if (needsHost && (target.isEmpty() || target.any { it.isWhitespace() })) {
-            status = "Введите адрес без пробелов."
+        // Адрес уходит в ping.exe аргументом: «-t» или «-n 999» стали бы опциями.
+        val validHost = target.isNotEmpty() && !target.startsWith("-") &&
+            target.all { it.isLetterOrDigit() || it in ".-:%[]" }
+        if (needsHost && !validHost) {
+            status = "Введите IP или домен без пробелов и служебных символов."
             return
         }
         running = true

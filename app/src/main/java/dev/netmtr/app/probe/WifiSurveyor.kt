@@ -20,12 +20,12 @@ object WifiSurveyor {
     suspend fun collect(context: Context): WifiSurvey {
         val app = context.applicationContext
         if (!permitted(app)) {
-            return WifiSurvey.failed("Нет разрешения на сканирование Wi‑Fi. Разрешите устройства поблизости или геолокацию.")
+            return WifiSurvey.failed(tr("Нет разрешения на сканирование Wi‑Fi. Разрешите устройства поблизости или геолокацию.", "No permission to scan Wi‑Fi. Allow nearby devices or location."))
         }
         val wifi = app.getSystemService(WifiManager::class.java)
-            ?: return WifiSurvey.failed("Служба Wi‑Fi недоступна.")
+            ?: return WifiSurvey.failed(tr("Служба Wi‑Fi недоступна.", "Wi‑Fi service is unavailable."))
         if (!wifi.isWifiEnabled) {
-            return WifiSurvey.failed("Wi‑Fi выключен.")
+            return WifiSurvey.failed(tr("Wi‑Fi выключен.", "Wi‑Fi is off."))
         }
         return try {
             val own = readOwn(wifi)
@@ -33,10 +33,10 @@ object WifiSurveyor {
             val points = results.map { it.toAp() }
             val channels = WifiAnalyzer.analyze(points, own.frequencyMhz, own.bssid)
             val note = when {
-                cached && points.isEmpty() -> "Новое сканирование ограничено системой, а сохранённых сетей нет. Включите геолокацию и повторите."
-                cached -> "Система ограничила новый запрос. Показаны последние увиденные сети."
-                points.isEmpty() -> "Сети не видны. Включите геолокацию и повторите сканирование."
-                else -> "Диапазон 2.4 ГГц разобран по всем каналам. На 5 и 6 ГГц перечислены только занятые частоты и частота нашего роутера."
+                cached && points.isEmpty() -> tr("Новое сканирование ограничено системой, а сохранённых сетей нет. Включите геолокацию и повторите.", "A new scan is throttled by the system and there are no saved results. Turn on location and try again.")
+                cached -> tr("Система ограничила новый запрос. Показаны последние увиденные сети.", "The system throttled a new request. Showing the last seen networks.")
+                points.isEmpty() -> tr("Сети не видны. Включите геолокацию и повторите сканирование.", "No networks visible. Turn on location and scan again.")
+                else -> tr("Диапазон 2.4 ГГц разобран по всем каналам. На 5 и 6 ГГц перечислены только занятые частоты и частота нашего роутера.", "The 2.4 GHz band is listed for every channel. For 5 and 6 GHz only occupied frequencies and our router's frequency are listed.")
             }
             WifiSurvey(
                 connectedSsid = own.ssid,
@@ -49,7 +49,7 @@ object WifiSurveyor {
                 error = null,
             )
         } catch (error: SecurityException) {
-            WifiSurvey.failed(error.message ?: "Нет доступа к результатам сканирования Wi‑Fi.")
+            WifiSurvey.failed(error.message ?: tr("Нет доступа к результатам сканирования Wi‑Fi.", "No access to Wi‑Fi scan results."))
         }
     }
 

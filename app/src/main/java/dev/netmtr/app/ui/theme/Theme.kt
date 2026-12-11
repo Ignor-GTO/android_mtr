@@ -24,6 +24,10 @@ object Spectr {
     val emerald = Color(0xFF10B981)
     val rose = Color(0xFFE11D48)
     val amber = Color(0xFFF59E0B)
+
+    // Тёмные оттенки для белого текста на цветном круге: контраст не ниже 4.5:1.
+    val emerald700 = Color(0xFF047857)
+    val amber700 = Color(0xFFB45309)
     val blue = Color(0xFF2563EB)
     val slate900 = Color(0xFF0F172A)
     val slate700 = Color(0xFF334155)

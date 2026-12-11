@@ -138,15 +138,15 @@ object PingParser {
     private fun humanize(line: String): String {
         val lower = line.lowercase()
         val reason = when {
-            isUsageLine(line) -> "Утилита ping не приняла аргумент"
+            isUsageLine(line) -> tr("Утилита ping не приняла аргумент", "The ping utility rejected an argument")
             "operation not permitted" in lower || "permission denied" in lower ->
-                "Устройство запретило ICMP-пинг"
+                tr("Устройство запретило ICMP-пинг", "The device blocked ICMP ping")
             "unknown host" in lower ||
                 "not known" in lower ||
                 "no address associated" in lower ||
-                "temporary failure" in lower -> "Не удалось разрешить имя узла"
-            "network is unreachable" in lower -> "Нет маршрута до сети"
-            else -> "Ошибка ping"
+                "temporary failure" in lower -> tr("Не удалось разрешить имя узла", "Could not resolve the host name")
+            "network is unreachable" in lower -> tr("Нет маршрута до сети", "No route to the network")
+            else -> tr("Ошибка ping", "Ping error")
         }
         return "$reason: ${line.trim().take(180)}"
     }

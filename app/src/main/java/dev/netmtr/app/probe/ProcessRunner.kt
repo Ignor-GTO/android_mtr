@@ -31,7 +31,7 @@ class ProcessRunner {
         } catch (error: IOException) {
             return@coroutineScope RunOutput(
                 exitCode = -1,
-                text = error.message ?: "не удалось запустить процесс",
+                text = error.message ?: tr("не удалось запустить процесс", "could not start the process"),
             )
         }
         val started = System.nanoTime()
