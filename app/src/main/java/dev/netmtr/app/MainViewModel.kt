@@ -25,6 +25,8 @@ import dev.netmtr.app.probe.ProbeException
 import dev.netmtr.app.probe.Conclusions
 import dev.netmtr.app.probe.ChannelLevel
 import dev.netmtr.app.probe.Redact
+import dev.netmtr.app.history.HistoryEntry
+import dev.netmtr.app.history.HistoryStore
 import dev.netmtr.app.probe.Ipv6Check
 import dev.netmtr.app.probe.MtuCheck
 import dev.netmtr.app.probe.PathChecks
@@ -104,6 +106,42 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val state: StateFlow<UiState> = _state.asStateFlow()
     private var job: Job? = null
     private var lastResult: TestResult? = null
+    private val history = HistoryStore(app)
+    private val _history = MutableStateFlow<List<HistoryEntry>>(emptyList())
+    val historyEntries: StateFlow<List<HistoryEntry>> = _history.asStateFlow()
+
+    init {
+        refreshHistory()
+    }
+
+    fun refreshHistory() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _history.value = runCatching { history.list() }.getOrDefault(emptyList())
+        }
+    }
+
+    suspend fun historyText(id: String): String? = withContext(Dispatchers.IO) { history.text(id) }
+
+    suspend fun historyShare(id: String): Triple<String, String, Uri>? = withContext(Dispatchers.IO) {
+        val text = history.text(id) ?: return@withContext null
+        val caption = history.caption(id) ?: text
+        val pdf = history.pdfUri(id) ?: return@withContext null
+        Triple(text, caption, pdf)
+    }
+
+    fun deleteHistory(id: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            history.delete(id)
+            _history.value = history.list()
+        }
+    }
+
+    fun clearHistory() {
+        viewModelScope.launch(Dispatchers.IO) {
+            history.clear()
+            _history.value = emptyList()
+        }
+    }
 
     fun setHost(value: String) {
         if (_state.value.running) return
@@ -606,6 +644,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // На экране показываем всё, а в отправляемый отчёт — по настройке приватности.
         val result = if (_state.value.hidePrivate) Redact.apply(full) else full
         lastResult = result
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { history.save(result) }
+            _history.value = runCatching { history.list() }.getOrDefault(_history.value)
+        }
         _state.update {
             it.copy(
                 report = ReportText.build(result),

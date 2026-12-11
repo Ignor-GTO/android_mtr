@@ -85,6 +85,7 @@ import dev.netmtr.app.BuildConfig
 import dev.netmtr.app.MainViewModel
 import dev.netmtr.app.RunPhase
 import dev.netmtr.app.probe.ChannelLevel
+import dev.netmtr.app.probe.tr
 import dev.netmtr.app.probe.ChannelLoad
 import dev.netmtr.app.probe.HopRow
 import dev.netmtr.app.probe.Hosts
@@ -114,7 +115,7 @@ private fun AppCard(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-private fun HeroPanel(eyebrow: String, title: String, detail: String) {
+internal fun HeroPanel(eyebrow: String, title: String, detail: String) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -154,6 +155,42 @@ fun NetMtrScreen(viewModel: MainViewModel = viewModel()) {
     var askStop by remember { mutableStateOf(false) }
     var explainWifi by remember { mutableStateOf(false) }
     var confirmSpeed by remember { mutableStateOf(false) }
+    var showHistory by rememberSaveable { mutableStateOf(false) }
+    var openedReport by rememberSaveable { mutableStateOf<String?>(null) }
+    var confirmClear by remember { mutableStateOf(false) }
+    val historyEntries by viewModel.historyEntries.collectAsStateWithLifecycle()
+    val inHistory = showHistory && !state.running && state.report == null
+    fun shareFromHistory(id: String) {
+        scope.launch {
+            try {
+                val shared = viewModel.historyShare(id)
+                if (shared == null) {
+                    snackbar.showSnackbar(tr("Отчёт не найден", "Report not found"))
+                } else {
+                    shareReport(context, shared.first, shared.second, "Spectr IT NetMTR-2", shared.third)
+                }
+            } catch (_: ActivityNotFoundException) {
+                snackbar.showSnackbar(tr("Нет приложения, чтобы отправить отчёт", "No app to send the report"))
+            }
+        }
+    }
+    BackHandler(enabled = inHistory) {
+        if (openedReport != null) openedReport = null else showHistory = false
+    }
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text(tr("Очистить историю?", "Clear history?")) },
+            text = { Text(tr("Все сохранённые отчёты будут удалены с телефона.", "All saved reports will be deleted from this phone.")) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClear = false
+                    viewModel.clearHistory()
+                }) { Text(tr("Очистить", "Clear")) }
+            },
+            dismissButton = { TextButton(onClick = { confirmClear = false }) { Text(tr("Отмена", "Cancel")) } },
+        )
+    }
     fun runPending() {
         when (pendingWifiAction) {
             "full" -> viewModel.runFull()
@@ -274,6 +311,32 @@ fun NetMtrScreen(viewModel: MainViewModel = viewModel()) {
                     .navigationBarsPadding(),
             ) {
             when {
+                inHistory -> {
+                    val id = openedReport
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = { if (id != null) openedReport = null else showHistory = false },
+                            modifier = Modifier.weight(1f),
+                        ) { Text(tr("Назад", "Back")) }
+                        if (id != null) {
+                            Button(onClick = { shareFromHistory(id) }, modifier = Modifier.weight(1f)) {
+                                Text(tr("Отправить", "Send"))
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    viewModel.deleteHistory(id)
+                                    openedReport = null
+                                },
+                                modifier = Modifier.weight(1f),
+                            ) { Text(tr("Удалить", "Delete")) }
+                        }
+                    }
+                }
                 state.running -> {
                     Button(
                         onClick = { askStop = true },
@@ -324,6 +387,14 @@ fun NetMtrScreen(viewModel: MainViewModel = viewModel()) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             when {
+                inHistory -> {
+                    val id = openedReport
+                    if (id == null) {
+                        HistoryList(historyEntries, onOpen = { openedReport = it }, onClear = { confirmClear = true })
+                    } else {
+                        HistoryReport(viewModel, id)
+                    }
+                }
                 state.running -> LiveStage(state)
                 state.report != null -> {
                     if (detailsOpen) FullReport(state) else BriefReport(state)
@@ -336,6 +407,12 @@ fun NetMtrScreen(viewModel: MainViewModel = viewModel()) {
                     onLan = { withWifi("lan") },
                     onSpeed = {
                         if (viewModel.isMetered()) confirmSpeed = true else viewModel.runSpeed()
+                    },
+                    historyCount = historyEntries.size,
+                    onHistory = {
+                        viewModel.refreshHistory()
+                        openedReport = null
+                        showHistory = true
                     },
                 )
             }
@@ -414,6 +491,8 @@ private fun SetupForm(
     onWifi: () -> Unit,
     onLan: () -> Unit,
     onSpeed: () -> Unit,
+    historyCount: Int,
+    onHistory: () -> Unit,
 ) {
     val hostError = state.error
     HeroPanel(
@@ -514,6 +593,11 @@ private fun SetupForm(
     }
     ActionTile("Частоты Wi‑Fi", onWifi, Modifier.fillMaxWidth())
     ActionTile("Устройства в сети", onLan, Modifier.fillMaxWidth())
+    ActionTile(
+        if (historyCount > 0) "История проверок ($historyCount)" else "История проверок",
+        onHistory,
+        Modifier.fillMaxWidth(),
+    )
     Text(
         "Spectr IT NetMTR-2 ${BuildConfig.VERSION_NAME}. Держите приложение открытым, пока идёт проверка.",
         style = MaterialTheme.typography.bodySmall,
