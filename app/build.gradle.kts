@@ -20,7 +20,9 @@ android {
         applicationId = "uz.spi.netmtr_2"
         minSdk = 26
         targetSdk = 36
-        versionCode = 17
+        // В CI код версии растёт сам: 100 + номер запуска сборки. Так Play не отклонит
+        // загрузку из-за повторного кода. Локальная сборка получает 18.
+        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()?.let { 100 + it } ?: 18
         versionName = "2.5.0"
     }
 

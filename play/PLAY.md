@@ -1,7 +1,7 @@
 # Spectr IT NetMTR-2 — загрузка в Google Play
 
 Пакет: `uz.spi.netmtr_2`  
-Версия: `2.5.0` (versionCode `17`), см. `app/build.gradle.kts`  
+Версия: `2.5.0`. versionCode в CI = 100 + номер запуска сборки (виден в имени артефакта, например `aab-29` → код 129), растёт сам при каждой сборке  
 Файл для загрузки: `app/build/outputs/bundle/release/SpectrIT-NetMTR-2-release.aab`  
 Иконка 512×512 для карточки в консоли: `play/icon-512.png`  
 Открытый сертификат ключа загрузки: `play/upload-certificate.pem`  
