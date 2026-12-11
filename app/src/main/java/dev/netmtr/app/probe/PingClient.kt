@@ -169,7 +169,7 @@ class PingClient(
         )
         for ((index, command) in attempts.withIndex()) {
             coroutineContext.ensureActive()
-            val outcome = collect(host, command, count, timeoutSec, onUpdate, intervalSec)
+            val outcome = collect(host, command, count, timeoutSec, intervalSec, onUpdate)
             if (outcome.usage && outcome.samples.isEmpty() && index < attempts.lastIndex) {
                 lastError = outcome.fatal ?: lastError
                 continue
@@ -217,8 +217,8 @@ class PingClient(
         command: List<String>,
         count: Int,
         timeoutSec: Int,
-        onUpdate: (PingSummary) -> Unit,
         intervalSec: Double = 1.0,
+        onUpdate: (PingSummary) -> Unit,
     ): CollectOutcome {
         val samples = mutableListOf<Double>()
         val echoes = mutableListOf<LineEvent.Echo>()
